@@ -3,7 +3,7 @@ name = "taches"
 version = "0.2.1"
 edition = "2024"
 description = "Gestionnaire de tâches local pour Windows, inspiré de Microsoft To Do, en Rust"
-license = "MIT"
+license = "GPL-3.0-or-later"
 
 [[bin]]
 name = "taches"

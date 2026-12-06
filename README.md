@@ -15,4 +15,4 @@ All sounds are synthesized in code (no files, no audio library). Volume and mute
 
 `Taches.exe --ajouter "beurre demain #courses"` adds a task (forwarded to the running instance).
 
-Build: `cargo build --release`. MIT license.
+Build: `cargo build --release`. GPL-3.0-or-later license.
