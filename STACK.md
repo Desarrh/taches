@@ -67,6 +67,7 @@ Mesures (i9-9900K, release) :
   - `--lister [ma-journee|tout] --json [--chercher "<texte>"] [--max 20]` → `{"v":1,"taches":[{"id","titre","liste","echeance","important","compteur":"3/8"|null}]}`, tâches non terminées, Ma journée puis importantes d'abord, lecture seule du fichier ;
   - `--ajouter "<texte>"` et `--cocher <id>` (coche ou +1, avec le ding) : transmis à l'instance qui tourne, sinon écrits directement ; code 0, sinon 2 (titre vide, id inconnu ou déjà terminée).
   - `echeance` : `"AAAA-MM-JJ HH:MM"` s'il y a une heure (rappel le jour de l'échéance), `"AAAA-MM-JJ"` pour une date seule, sinon `null`. `--lister` lit le fichier : une modification faite dans la fenêtre y arrive en 0,4 à 3 s.
+- **Mode Dodo** (v0.2.2) : palette Ctrl+K « Dodo : fin de journée » et menu de l'icône. Arrête le pomodoro et lance `Penombre.exe --niveau nuit` sans attendre. Pénombre cherché dans `<Dev>\penombre\dist\` (ou `TACHES_PENOMBRE`) ; absent : la commande est grisée et l'entrée du menu n'apparaît pas. En mode test, jamais le vrai Pénombre.
 - `--demarrage` : démarrage caché dans la zone de notification (valeur `Run` écrite par l'exe).
 
 ## 8. Limites connues

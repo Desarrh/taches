@@ -141,6 +141,8 @@ pub struct App {
     pomo: Option<Pomo>,
     /// tâche choisie dans l'onglet Pomodoro (None = session libre)
     pomo_task: Option<u64>,
+    /// Pénombre (`C:\Dev\penombre\dist\Penombre.exe`) pour le mode Dodo ; absent = rien d'affiché
+    pub penombre: Option<PathBuf>,
     last_done: Option<(u64, Instant)>,
     deleted: Option<Task>,
     rename: Option<(u64, String)>,
@@ -200,6 +202,7 @@ impl App {
             suggest_open: false,
             pomo: None,
             pomo_task: None,
+            penombre: penombre(),
             last_done: None,
             deleted: None,
             rename: None,
@@ -412,6 +415,25 @@ impl App {
     }
 
     /// Ctrl+P et menu de l'icône : démarre (tâche sélectionnée, sinon session libre) ou arrête.
+    /// Mode Dodo : arrête le pomodoro et passe Pénombre en Nuit (sans attendre, sans rien si absent).
+    pub fn dodo(&mut self) {
+        let Some(exe) = self.penombre.clone() else { return };
+        if self.pomo.is_some() {
+            self.pomo_stop();
+        }
+        use std::os::windows::process::CommandExt;
+        let lance = std::process::Command::new(exe)
+            .args(["--niveau", "nuit"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .spawn();
+        if lance.is_ok() {
+            self.toasts.info("Bonne nuit : Pénombre passe en Nuit");
+        }
+    }
+
     pub fn pomodoro_toggle(&mut self) {
         if self.pomo.is_some() {
             self.pomo_stop();
@@ -774,6 +796,7 @@ impl App {
             Command::new("pomo-play", "Pomodoro : démarrer / pause").group("Pomodoro").keys("Espace (onglet)"),
             Command::new("pomo-skip", "Pomodoro : passer la phase").group("Pomodoro").enabled(self.pomo.is_some()),
             Command::new("pomo-reset", "Pomodoro : réinitialiser").group("Pomodoro").enabled(self.pomo.is_some()),
+            Command::new("dodo", "Dodo : fin de journée (Pénombre en Nuit)").group("Journée").icon(Icon::Moon).enabled(self.penombre.is_some()),
             Command::new("v:myday", "Ma journée").group("Affichage").keys("Ctrl+1").icon(Icon::Sun),
             Command::new("v:important", "Important").group("Affichage").keys("Ctrl+2").icon(Icon::Star),
             Command::new("v:planned", "Planifié").group("Affichage").keys("Ctrl+3").icon(Icon::Grid),
@@ -818,6 +841,7 @@ impl App {
             "undo" => self.undo(),
             "up" | "down" => self.nudge(id == "up"),
             "pomodoro" => self.pomodoro_toggle(),
+            "dodo" => self.dodo(),
             "v:pomo" => self.set_view(View::Pomodoro),
             "pomo-play" => self.pomo_play_pause(),
             "pomo-skip" => self.pomo_next(true),
@@ -2263,6 +2287,18 @@ pub fn fmt_spent(secs: u64) -> String {
     if m >= 60 { format!("{} h {:02}", m / 60, m % 60) } else { format!("{m} min") }
 }
 
+/// Pénombre à côté des autres apps (`<Dev>\penombre\dist\Penombre.exe`), ou `TACHES_PENOMBRE`.
+fn penombre() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("TACHES_PENOMBRE") {
+        return Some(PathBuf::from(p)).filter(|p| p.is_file());
+    }
+    if socle::testmode::enabled() {
+        return None; // règle n° 0 : jamais le vrai Pénombre en essai
+    }
+    let dev = std::env::current_exe().ok()?.parent()?.parent()?.parent()?.to_path_buf();
+    Some(dev.join(r"penombre\dist\Penombre.exe")).filter(|p| p.is_file())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2271,6 +2307,30 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("taches-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         App::new(&egui::Context::default(), dir.join("taches.json"))
+    }
+
+    #[test]
+    fn dodo_appelle_penombre() {
+        // faux Pénombre : un .cmd qui note ses arguments (jamais le vrai, règle n° 0)
+        let dir = std::env::temp_dir().join(format!("taches-test-faux-penombre-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let trace = dir.join("args.txt");
+        let _ = std::fs::remove_file(&trace);
+        let faux = dir.join("Penombre.cmd");
+        std::fs::write(&faux, format!("@echo %* > \"{}\"\r\n", trace.display())).unwrap();
+        let mut a = app("dodo");
+        a.penombre = None;
+        a.dodo(); // absent : rien
+        a.penombre = Some(faux);
+        a.pomodoro_toggle();
+        a.dodo();
+        assert!(a.pomo.is_none());
+        let t0 = std::time::Instant::now();
+        while !trace.exists() && t0.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(std::fs::read_to_string(&trace).unwrap().trim(), "--niveau nuit");
     }
 
     #[test]

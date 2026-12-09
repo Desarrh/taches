@@ -13,8 +13,12 @@ pub enum Event {
     Show,
     NewTask,
     Pomodoro,
+    Dodo,
     Quit,
 }
+
+/// Pénombre présent : l'entrée « Dodo » apparaît dans le menu.
+pub static DODO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 type Sink = Box<dyn Fn(Event) + Send>;
 static SINK: Mutex<Option<Sink>> = Mutex::new(None);
@@ -74,6 +78,9 @@ fn menu(hwnd: HWND) {
         AppendMenuW(m, MF_STRING, 1, wide("Ouvrir Tâches").as_ptr());
         AppendMenuW(m, MF_STRING, 2, wide("Nouvelle tâche").as_ptr());
         AppendMenuW(m, MF_STRING, 3, wide("Pomodoro : démarrer / arrêter").as_ptr());
+        if DODO.load(std::sync::atomic::Ordering::Relaxed) {
+            AppendMenuW(m, MF_STRING, 5, wide("Dodo : fin de journée").as_ptr());
+        }
         AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(m, MF_STRING, 4, wide("Quitter Tâches").as_ptr());
         let mut pt = POINT { x: 0, y: 0 };
@@ -86,6 +93,7 @@ fn menu(hwnd: HWND) {
             2 => send(Event::NewTask),
             3 => send(Event::Pomodoro),
             4 => send(Event::Quit),
+            5 => send(Event::Dodo),
             _ => {}
         }
     }

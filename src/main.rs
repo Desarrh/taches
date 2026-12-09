@@ -179,6 +179,7 @@ impl ApplicationHandler<UserEvent> for Runner {
         let egui = egui_winit::State::new(self.ctx.clone(), egui::ViewportId::ROOT, &*window, Some(window.scale_factor() as f32), None, Some(8192));
         let renderer = EguiSoftwareRender::new(ColorFieldOrder::Bgra);
         let mut a = app::App::new(&self.ctx, data_path());
+        tray::DODO.store(a.penombre.is_some(), std::sync::atomic::Ordering::Relaxed);
         if let Some(msg) = socle::crash::pending("Taches") {
             a.toasts.error(msg);
         }
@@ -233,6 +234,12 @@ impl ApplicationHandler<UserEvent> for Runner {
                 tray::Event::Pomodoro => {
                     if let Some(a) = self.app.as_mut() {
                         a.pomodoro_toggle();
+                    }
+                    self.redraw();
+                }
+                tray::Event::Dodo => {
+                    if let Some(a) = self.app.as_mut() {
+                        a.dodo();
                     }
                     self.redraw();
                 }
