@@ -1,5 +1,7 @@
 # Tâches
 
+**[⬇ Télécharger Taches.exe](https://github.com/Desarrh/taches/releases/latest/download/Taches.exe)** · **[⬇ Download Taches.exe](https://github.com/Desarrh/taches/releases/latest/download/Taches.exe)**
+
 A fast, local to-do app for Windows, written in Rust (egui, CPU rendering). Inspired by Microsoft To Do, with no account and no sync: everything stays in `%APPDATA%\Taches\taches.json`. A single portable exe, no admin rights.
 
 - **To Do basics**: My Day, Important, Planned, Tasks and your own lists (create, rename, reorder by drag or menu, pick an icon). Tasks have a title, note, due date, reminder, star and steps. Drag a task onto a list, My Day, Important or Planned; drag it onto another task to reorder.
@@ -13,7 +15,7 @@ A fast, local to-do app for Windows, written in Rust (egui, CPU rendering). Insp
 
 ## English
 
-The interface is available in English and French. It follows your Windows display language; you can also pick one in Settings, or from the command palette (Ctrl+K, "Language").
+The interface is available in English and French. It follows your Windows regional format, then the display language; you can also pick one in Settings, or from the command palette (Ctrl+K, "Language").
 
 With the English interface, natural input understands English too: `buy milk tomorrow 6pm #groceries !` gives the title "buy milk", a due date, a reminder at 6 PM, the list "groceries", and marks the task as important. It knows `today`, `tonight`, `monday`, `next week`, `in 3 days`, `in 2 hours`, `Dec 3`, `on the 12th`, `at 6:30 pm`, `8 times`… Numeric dates are read month/day. French words keep working.
 
