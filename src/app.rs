@@ -232,6 +232,9 @@ impl App {
         if self.writer.as_ref().is_some_and(|h| h.is_finished()) {
             if let Some(Err(e)) = self.writer.take().and_then(|h| h.join().ok()) {
                 self.toasts.error(format!("Enregistrement impossible : {e}"));
+                // on réessaie dans 30 s (et à la fermeture)
+                let later = Instant::now() + Duration::from_secs(30);
+                self.dirty = Some((later, later));
             }
         }
         let (first, last) = self.dirty?;
@@ -254,11 +257,16 @@ impl App {
         Some(Duration::from_millis(50))
     }
 
-    /// Écriture immédiate (fermeture).
+    /// Sortie de l'app : le travail entamé est compté, puis tout est écrit.
     pub fn flush(&mut self) {
         self.pomo_stop();
-        if let Some(h) = self.writer.take() {
-            let _ = h.join();
+        self.save_now();
+    }
+
+    /// Écriture immédiate (fenêtre fermée) ; le pomodoro continue.
+    pub fn save_now(&mut self) {
+        if self.writer.take().is_some_and(|h| !matches!(h.join(), Ok(Ok(())))) {
+            self.touch();
         }
         if self.dirty.take().is_some() {
             if let Ok(json) = serde_json::to_vec_pretty(&self.data) {
@@ -2346,7 +2354,10 @@ mod tests {
         assert_eq!(a.data.get(id2).unwrap().target, 8);
         assert!(a.data.get(id2).unwrap().important);
         assert!(a.add_parsed("   ", View::MyDay).is_none());
-        a.flush();
+        a.pomo_start(Some(id));
+        a.save_now();
+        assert!(a.pomo.is_some(), "fermer la fenêtre n'arrête pas le pomodoro");
+        a.pomo = None;
         let back: Data = socle::settings::load_from(&a.path);
         assert_eq!(back.tasks.len(), 2);
         assert_eq!(back, a.data);

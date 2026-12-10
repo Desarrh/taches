@@ -201,7 +201,7 @@ impl ApplicationHandler<UserEvent> for Runner {
         match event {
             WindowEvent::CloseRequested => {
                 if let Some(a) = self.app.as_mut() {
-                    a.flush();
+                    a.save_now();
                 }
                 self.hide();
             }
