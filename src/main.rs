@@ -304,7 +304,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let test = socle::testmode::enabled();
     if test {
-        sound::MUTE.store(true, std::sync::atomic::Ordering::Relaxed);
+        sound::MUTE.store(true, std::sync::atomic::Ordering::Relaxed); // règle n° 0 : aucun son
     }
     // commandes sans fenêtre (Lanceur) : jamais d'interface ici
     if let Some(code) = cli::run(&args, &data_path()) {
@@ -313,8 +313,7 @@ fn main() {
     let start_hidden = args.iter().any(|a| a == "--demarrage");
     let mut instance = None;
     if test {
-        // règle n° 0 : ni son, ni notification, ni icône pendant les tests
-        sound::MUTE.store(true, std::sync::atomic::Ordering::Relaxed);
+        // règle n° 0 : ni notification, ni icône pendant les tests
         socle::testmode::low_priority();
     } else {
         match socle::instance::start("Taches", &args) {

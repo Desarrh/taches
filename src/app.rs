@@ -152,6 +152,9 @@ pub struct App {
     step_text: String,
     due_text: String,
     remind_text: String,
+    /// champ échéance / rappel modifié à la main : sinon, en sortir ne change rien
+    due_edited: bool,
+    remind_edited: bool,
     all_steps: bool,
     focus_title: bool,
     focus_due: bool,
@@ -211,6 +214,8 @@ impl App {
             step_text: String::new(),
             due_text: String::new(),
             remind_text: String::new(),
+            due_edited: false,
+            remind_edited: false,
             all_steps: false,
             focus_title: false,
             focus_due: false,
@@ -422,13 +427,10 @@ impl App {
         Some(format!("{:02}:{:02} {}{pause}", left / 60, left % 60, Self::phase_name(p.phase).to_lowercase()))
     }
 
-    /// Ctrl+P et menu de l'icône : démarre (tâche sélectionnée, sinon session libre) ou arrête.
     /// Mode Dodo : arrête le pomodoro et passe Pénombre en Nuit (sans attendre, sans rien si absent).
     pub fn dodo(&mut self) {
         let Some(exe) = self.penombre.clone() else { return };
-        if self.pomo.is_some() {
-            self.pomo_stop();
-        }
+        self.pomo_stop();
         use std::os::windows::process::CommandExt;
         let lance = std::process::Command::new(exe)
             .args(["--niveau", "nuit"])
@@ -442,6 +444,7 @@ impl App {
         }
     }
 
+    /// Ctrl+P et menu de l'icône : démarre (tâche sélectionnée, sinon session libre) ou arrête.
     pub fn pomodoro_toggle(&mut self) {
         if self.pomo.is_some() {
             self.pomo_stop();
@@ -630,7 +633,10 @@ impl App {
     }
 
     fn undo(&mut self) {
-        if let Some(t) = self.deleted.take() {
+        if let Some(mut t) = self.deleted.take() {
+            if self.data.list(t.list).is_none() {
+                t.list = DEFAULT_LIST; // sa liste a été supprimée entre-temps
+            }
             self.toasts.ok(format!("« {} » restaurée", t.title));
             self.sel = Some(t.id);
             self.data.tasks.push(t);
@@ -796,8 +802,8 @@ impl App {
             Command::new("edit", "Modifier le titre").group("Tâches").keys("Entrée").icon(Icon::Edit).enabled(sel),
             Command::new("delete", "Supprimer la tâche").group("Tâches").keys("Suppr").icon(Icon::Trash).enabled(sel),
             Command::new("undo", "Annuler (coche, suppression, palier)").group("Tâches").keys("Ctrl+Z").icon(Icon::Undo),
-            Command::new("up", "Monter la tâche").group("Tâches").keys("Alt+↑").icon(Icon::ArrowUp).enabled(sel),
-            Command::new("down", "Descendre la tâche").group("Tâches").keys("Alt+↓").icon(Icon::ArrowDown).enabled(sel),
+            Command::new("up", "Monter la tâche").group("Tâches").keys("Alt+↑").icon(Icon::ArrowUp).enabled(sel && matches!(self.view, View::List(_))),
+            Command::new("down", "Descendre la tâche").group("Tâches").keys("Alt+↓").icon(Icon::ArrowDown).enabled(sel && matches!(self.view, View::List(_))),
             Command::new("nav", "Tâche précédente / suivante").group("Tâches").keys("↑ ↓"),
             Command::new("pomodoro", if self.pomo.is_some() { "Arrêter le pomodoro" } else { "Démarrer un pomodoro" }).group("Pomodoro").keys("Ctrl+P").icon(Icon::Clock),
             Command::new("v:pomo", "Onglet Pomodoro").group("Pomodoro").keys("Ctrl+0").icon(Icon::Clock),
@@ -815,7 +821,7 @@ impl App {
             Command::new("suggest-add", "Ajouter la suggestion n°").group("Affichage").keys("1…9"),
             Command::new("done", if self.show_done { "Masquer les tâches terminées" } else { "Afficher les tâches terminées" }).group("Affichage").keys("Ctrl+H").icon(Icon::Eye),
             Command::new("newlist", "Nouvelle liste").group("Listes").keys("Ctrl+Maj+N").icon(Icon::Plus),
-            Command::new("rename", "Renommer la liste").group("Listes").keys("F2").icon(Icon::Edit).enabled(matches!(self.view, View::List(_))),
+            Command::new("rename", "Renommer la liste").group("Listes").keys("F2").icon(Icon::Edit).enabled(matches!(self.view, View::List(id) if id != DEFAULT_LIST)),
             Command::new("dellist", "Supprimer la liste").group("Listes").icon(Icon::Trash).enabled(matches!(self.view, View::List(id) if id != DEFAULT_LIST)),
             Command::new("settings", "Réglages").group("Réglages").keys("Ctrl+,").icon(Icon::Settings),
             Command::new("theme", "Thème clair / sombre").group("Réglages").icon(if self.pal.dark { Icon::Sun } else { Icon::Moon }),
@@ -873,7 +879,9 @@ impl App {
             "done" => self.show_done = !self.show_done,
             "newlist" => self.new_list(),
             "rename" => {
-                if let View::List(l) = self.view {
+                if let View::List(l) = self.view
+                    && l != DEFAULT_LIST
+                {
                     self.rename = Some((l, self.data.list_name(l).to_string()));
                 }
             }
@@ -907,6 +915,10 @@ impl App {
 
     /// Alt+↑ / Alt+↓ : déplace la tâche sélectionnée dans sa liste.
     fn nudge(&mut self, up: bool) {
+        // dans les vues mélangées, passer devant une voisine changerait la tâche de liste
+        if !matches!(self.view, View::List(_)) {
+            return;
+        }
         let Some(id) = self.sel else { return };
         let Some(i) = self.shown.iter().position(|&x| x == id) else { return };
         if up && i > 0 {
@@ -1125,9 +1137,7 @@ impl App {
         let p = &self.pal;
         let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), sense);
         let hover_drop = r.dnd_hover_payload::<DragTask>().is_some() || r.dnd_hover_payload::<DragList>().is_some();
-        let bg = if hover_drop {
-            p.sel_bg
-        } else if active {
+        let bg = if hover_drop || active {
             p.sel_bg
         } else if r.hovered() {
             p.hover_bg
@@ -1179,9 +1189,6 @@ impl App {
             }
             if let Some(d) = r.dnd_release_payload::<DragTask>() {
                 self.drop_on(v, d.0);
-            }
-            if v == View::List(DEFAULT_LIST) {
-                self.list_menu(&r, DEFAULT_LIST);
             }
         }
         {
@@ -1279,39 +1286,37 @@ impl App {
                 self.rename = Some((id, self.data.list_name(id).to_string()));
                 ui.close();
             }
-            if id != DEFAULT_LIST {
-                ui.menu_button("Icône", |ui| {
-                    egui::Grid::new("icones").spacing(vec2(2.0, 2.0)).show(ui, |ui| {
-                        for (i, (name, icon)) in LIST_ICONS.iter().enumerate() {
-                            if icons::button(ui, *icon, 30.0, Look::tool(&self.pal), name).clicked() {
-                                if let Some(l) = self.data.lists.iter_mut().find(|l| l.id == id) {
-                                    l.icon = name.to_string();
-                                }
-                                self.touch();
-                                ui.close();
+            ui.menu_button("Icône", |ui| {
+                egui::Grid::new("icones").spacing(vec2(2.0, 2.0)).show(ui, |ui| {
+                    for (i, (name, icon)) in LIST_ICONS.iter().enumerate() {
+                        if icons::button(ui, *icon, 30.0, Look::tool(&self.pal), name).clicked() {
+                            if let Some(l) = self.data.lists.iter_mut().find(|l| l.id == id) {
+                                l.icon = name.to_string();
                             }
-                            if i % 5 == 4 {
-                                ui.end_row();
-                            }
+                            self.touch();
+                            ui.close();
                         }
-                    });
+                        if i % 5 == 4 {
+                            ui.end_row();
+                        }
+                    }
                 });
-                let i = self.data.lists.iter().position(|l| l.id == id).unwrap_or(0);
-                if i > 1 && ui.button("Monter").clicked() {
-                    self.data.lists.swap(i, i - 1);
-                    self.touch();
-                    ui.close();
-                }
-                if i + 1 < self.data.lists.len() && ui.button("Descendre").clicked() {
-                    self.data.lists.swap(i, i + 1);
-                    self.touch();
-                    ui.close();
-                }
-                ui.separator();
-                if ui.button(RichText::new("Supprimer la liste…").color(self.pal.del)).clicked() {
-                    self.confirm_delete_list = Some(id);
-                    ui.close();
-                }
+            });
+            let i = self.data.lists.iter().position(|l| l.id == id).unwrap_or(0);
+            if i > 1 && ui.button("Monter").clicked() {
+                self.data.lists.swap(i, i - 1);
+                self.touch();
+                ui.close();
+            }
+            if i + 1 < self.data.lists.len() && ui.button("Descendre").clicked() {
+                self.data.lists.swap(i, i + 1);
+                self.touch();
+                ui.close();
+            }
+            ui.separator();
+            if ui.button(RichText::new("Supprimer la liste…").color(self.pal.del)).clicked() {
+                self.confirm_delete_list = Some(id);
+                ui.close();
             }
         });
     }
@@ -1868,10 +1873,10 @@ impl App {
             self.remind_text = t.remind.map(|r| nlp::describe(r.date(), Some(r.time()), today)).unwrap_or_default();
             self.step_text.clear();
             self.all_steps = false;
+            (self.due_edited, self.remind_edited) = (false, false);
         }
         let Some(ix) = self.data.tasks.iter().position(|t| t.id == id) else { return };
         let mut changed = false;
-        let mut sound: Option<Sound> = None;
         // titre
         ui.horizontal(|ui| {
             let t = &self.data.tasks[ix];
@@ -2002,6 +2007,7 @@ impl App {
             te.request_focus();
             self.focus_due = false;
         }
+        self.due_edited |= te.changed();
         if te.has_focus() && !self.due_text.trim().is_empty() {
             let msg = match nlp::parse_when(&self.due_text, n) {
                 Some((d, _)) => format!("→ {}", nlp::describe(d, None, today)),
@@ -2009,7 +2015,8 @@ impl App {
             };
             ui.label(RichText::new(msg).size(theme::taille::META).color(p.accent));
         }
-        if te.lost_focus() {
+        // « lun. 7 déc. » relu tel quel donnerait l'an prochain : sans frappe, on ne relit pas
+        if te.lost_focus() && std::mem::take(&mut self.due_edited) {
             let t = &mut self.data.tasks[ix];
             if self.due_text.trim().is_empty() {
                 t.due = None;
@@ -2033,6 +2040,7 @@ impl App {
         // rappel
         ui.label(RichText::new("RAPPEL").size(theme::taille::ENTETE).color(p.muted));
         let te = ui.add(egui::TextEdit::singleline(&mut self.remind_text).id(Id::unique("d-rappel")).hint_text("18h, demain 9h, dans 2 h…").desired_width(ui.available_width()));
+        self.remind_edited |= te.changed();
         if te.has_focus() && !self.remind_text.trim().is_empty() {
             let msg = match nlp::parse_when(&self.remind_text, n) {
                 Some((d, t)) => format!("→ {}", nlp::describe(d, Some(t.unwrap_or(nine())), today)),
@@ -2040,7 +2048,7 @@ impl App {
             };
             ui.label(RichText::new(msg).size(theme::taille::META).color(p.accent));
         }
-        if te.lost_focus() {
+        if te.lost_focus() && std::mem::take(&mut self.remind_edited) {
             let t = &mut self.data.tasks[ix];
             if self.remind_text.trim().is_empty() {
                 t.remind = None;
@@ -2160,9 +2168,6 @@ impl App {
                 }
             });
         });
-        if let Some(s) = sound.take() {
-            self.ding(s);
-        }
         if changed {
             self.data.tasks[ix].touched = n;
             self.touch();
@@ -2409,6 +2414,44 @@ mod tests {
         assert!(a.data.get(id).unwrap().is_done());
         a.undo();
         assert!(!a.data.get(id).unwrap().is_done());
+    }
+
+    #[test]
+    fn sortir_d_un_champ_date_sans_taper_ne_change_rien() {
+        let mut a = app("dates");
+        let id = a.add_parsed("x", View::MyDay).unwrap();
+        let late = a.today - CDur::days(10);
+        let t = a.data.get_mut(id).unwrap();
+        (t.due, t.remind, t.reminded) = (Some(late), Some(late.and_time(nine())), true);
+        a.sel = Some(id);
+        let ctx = egui::Context::default();
+        let frame = |a: &mut App, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0))), events, ..Default::default() };
+            let _ = ctx.run_ui(input, |ui| a.frame(ui));
+        };
+        let enter = || vec![egui::Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }];
+        for field in ["d-echeance", "d-rappel"] {
+            frame(&mut a, vec![]);
+            ctx.memory_mut(|m| m.request_focus(Id::unique(field)));
+            frame(&mut a, vec![]);
+            frame(&mut a, vec![]);
+            assert!(ctx.memory(|m| m.has_focus(Id::unique(field))));
+            frame(&mut a, enter());
+            assert!(!ctx.memory(|m| m.has_focus(Id::unique(field))));
+        }
+        let t = a.data.get(id).unwrap();
+        assert_eq!((t.due, t.remind, t.reminded), (Some(late), Some(late.and_time(nine())), true));
+    }
+
+    #[test]
+    fn alt_fleche_ne_change_pas_de_liste() {
+        let mut a = app("ordre");
+        let x = a.add_parsed("x #un", View::MyDay).unwrap();
+        let y = a.add_parsed("y #deux", View::MyDay).unwrap();
+        let list = a.data.get(x).unwrap().list;
+        (a.shown, a.sel) = (vec![y, x], Some(x));
+        a.nudge(true);
+        assert_eq!(a.data.get(x).unwrap().list, list);
     }
 
     /// Une image complète de l'interface, sans fenêtre : pas de panique, rendu rapide.

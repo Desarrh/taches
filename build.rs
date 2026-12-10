@@ -10,7 +10,7 @@ fn main() {
             .set("InternalName", "taches")
             .set("OriginalFilename", "Taches.exe")
             .set("CompanyName", "Desarrh")
-            .set("LegalCopyright", "MIT");
+            .set("LegalCopyright", "GPL-3.0-or-later");
         if let Err(e) = res.compile() {
             println!("cargo:warning=icône non intégrée : {e}");
         }
