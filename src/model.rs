@@ -363,6 +363,14 @@ impl Data {
         }
     }
 
+    /// Change une tâche de liste ; elle arrive en haut.
+    pub fn move_to(&mut self, id: u64, list: u64) {
+        let order = self.tasks.iter().filter(|t| t.list == list).map(|t| t.order).max().unwrap_or(0) + 1;
+        if let Some(t) = self.get_mut(id) {
+            (t.list, t.order) = (list, order);
+        }
+    }
+
     /// Déplace la liste `id` juste avant `before` dans la barre latérale.
     pub fn move_list(&mut self, id: u64, before: u64) {
         let Some(from) = self.lists.iter().position(|l| l.id == id) else { return };
@@ -489,6 +497,12 @@ mod tests {
         assert_eq!(v.iter().map(|t| t.id).collect::<Vec<_>>(), vec![a, c, b]);
         let courses = d.list_by_name("Courses");
         assert_eq!(d.list_by_name("courses"), courses);
+        // une tâche déplacée arrive en haut, même après un autre déplacement
+        d.move_to(a, courses);
+        d.move_to(b, courses);
+        assert!(d.get(b).unwrap().order > d.get(a).unwrap().order);
+        d.move_to(a, DEFAULT_LIST);
+        d.move_to(b, DEFAULT_LIST);
         d.move_list(courses, DEFAULT_LIST);
         assert_eq!(d.lists[0].id, courses);
         assert!(!d.remove_list(DEFAULT_LIST));

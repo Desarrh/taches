@@ -300,10 +300,11 @@ impl App {
         }
         let fired = self.data.due_reminders(now);
         if !fired.is_empty() {
-            for (_, title) in &fired {
-                if self.data.settings.notifications {
-                    tray::notify("Rappel", title);
-                }
+            if self.data.settings.notifications {
+                // une seule notification : des appels rapprochés s'écraseraient (retour de veille)
+                let titles: Vec<&str> = fired.iter().map(|f| f.1.as_str()).collect();
+                tray::notify("Rappel", &titles.join("
+"));
             }
             self.touch();
             changed = true;
@@ -609,10 +610,7 @@ impl App {
                 }
             }
             Act::MoveTo(id, list) => {
-                if let Some(t) = self.data.get_mut(id) {
-                    t.list = list;
-                    t.order = i64::MAX / 2 - n.and_utc().timestamp();
-                }
+                self.data.move_to(id, list);
                 self.toasts.info(format!("Déplacée vers {}", self.data.list_name(list)));
                 self.touch();
             }
