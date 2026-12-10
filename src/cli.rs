@@ -62,10 +62,25 @@ pub fn lister(d: &Data, which: &str, query: Option<&str>, max: usize, today: Nai
     json!({"v": 1, "taches": taches}).to_string()
 }
 
+/// Pour écrire : un fichier présent mais illisible n'est jamais remplacé par une liste vide.
+fn load_for_write(path: &Path) -> Result<Data, String> {
+    match std::fs::read(path) {
+        Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("{}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Data::default()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
 /// Ajout ou coche directs dans le fichier (aucune instance ne tourne). Code de sortie.
 fn direct(args: &[String], path: &Path) -> i32 {
     let now = app::now();
-    let mut d = load(path);
+    let mut d = match load_for_write(path) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{e}");
+            return 2;
+        }
+    };
     d.roll(now.date());
     if let Some(text) = arg(args, "--ajouter") {
         if d.add_text(text, DEFAULT_LIST, now).is_none() {
@@ -187,5 +202,9 @@ mod tests {
         assert_eq!(direct(&s(&["--cocher", "999"]), &path), 2);
         assert_eq!(run(&s(&["--cocher", "abc"]), &path), Some(2));
         assert_eq!(run(&s(&["--rien"]), &path), None);
+        // fichier abîmé : rien n'est écrasé
+        std::fs::write(&path, "{ cassé").unwrap();
+        assert_eq!(direct(&s(&["--ajouter", "lait"]), &path), 2);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ cassé");
     }
 }
