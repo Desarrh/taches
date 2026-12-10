@@ -29,7 +29,7 @@ pub fn comprendre(text: &str, now: NaiveDateTime) -> String {
 }
 
 /// Lecture sans effet de bord (pas de copie `.bad`).
-fn load(path: &Path) -> Data {
+pub fn load(path: &Path) -> Data {
     std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 

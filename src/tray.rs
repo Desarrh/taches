@@ -2,6 +2,7 @@
 //! démarrage avec Windows. Une fenêtre cachée sur son propre thread reçoit les messages.
 //! Jamais démarré en mode test (règle n° 0 : aucune notification réelle).
 
+use socle::tr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use windows_sys::Win32::Foundation::*;
@@ -67,7 +68,7 @@ fn icon(hwnd: HWND, add: bool) {
             nid.hIcon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
         }
         let tip = TIP.lock().map(|t| t.clone()).unwrap_or_default();
-        copy_into(&mut nid.szTip, if tip.is_empty() { "Tâches" } else { &tip });
+        copy_into(&mut nid.szTip, if tip.is_empty() { tr!("Tâches") } else { &tip });
         Shell_NotifyIconW(if add { NIM_ADD } else { NIM_DELETE }, &nid);
     }
 }
@@ -75,14 +76,14 @@ fn icon(hwnd: HWND, add: bool) {
 fn menu(hwnd: HWND) {
     unsafe {
         let m = CreatePopupMenu();
-        AppendMenuW(m, MF_STRING, 1, wide("Ouvrir Tâches").as_ptr());
-        AppendMenuW(m, MF_STRING, 2, wide("Nouvelle tâche").as_ptr());
-        AppendMenuW(m, MF_STRING, 3, wide("Pomodoro : démarrer / arrêter").as_ptr());
+        AppendMenuW(m, MF_STRING, 1, wide(tr!("Ouvrir Tâches")).as_ptr());
+        AppendMenuW(m, MF_STRING, 2, wide(tr!("Nouvelle tâche")).as_ptr());
+        AppendMenuW(m, MF_STRING, 3, wide(tr!("Pomodoro : démarrer / arrêter")).as_ptr());
         if DODO.load(std::sync::atomic::Ordering::Relaxed) {
-            AppendMenuW(m, MF_STRING, 5, wide("Dodo : fin de journée").as_ptr());
+            AppendMenuW(m, MF_STRING, 5, wide(tr!("Dodo : fin de journée")).as_ptr());
         }
         AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
-        AppendMenuW(m, MF_STRING, 4, wide("Quitter Tâches").as_ptr());
+        AppendMenuW(m, MF_STRING, 4, wide(tr!("Quitter Tâches")).as_ptr());
         let mut pt = POINT { x: 0, y: 0 };
         GetCursorPos(&mut pt);
         SetForegroundWindow(hwnd); // pour que le menu se ferme au clic à côté
@@ -115,7 +116,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let mut nid = base(hwnd);
             nid.uFlags = NIF_TIP;
             let tip = TIP.lock().map(|t| t.clone()).unwrap_or_default();
-            copy_into(&mut nid.szTip, if tip.is_empty() { "Tâches" } else { &tip });
+            copy_into(&mut nid.szTip, if tip.is_empty() { tr!("Tâches") } else { &tip });
             unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
             0
         }

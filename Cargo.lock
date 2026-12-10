@@ -542,7 +542,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1770,7 +1770,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1963,7 +1963,8 @@ dependencies = [
 
 [[package]]
 name = "socle"
-version = "0.1.6"
+version = "0.1.7"
+source = "git+https://github.com/Desarrh/socle?tag=v0.1.7#056e0ec8c3ca4817db393a0e45cf88b6ebf5cee9"
 dependencies = [
  "egui",
  "memchr",
@@ -2057,7 +2058,7 @@ dependencies = [
 
 [[package]]
 name = "taches"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "chrono",
@@ -2550,7 +2551,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

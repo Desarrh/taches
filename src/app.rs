@@ -10,6 +10,7 @@ use egui::text::{LayoutJob, TextFormat};
 use egui::{Align, Color32, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use socle::icons::{self, Icon, Look};
 use socle::theme::{self, Palette as Colors};
+use socle::tr;
 use socle::ui::Command;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -183,7 +184,7 @@ impl App {
             path,
             toasts: Default::default(),
             out: Out::default(),
-            title: "Tâches".into(),
+            title: tr!("Tâches").into(),
             dirty: None,
             writer: None,
             generation: 1,
@@ -236,7 +237,7 @@ impl App {
     fn save_tick(&mut self) -> Option<Duration> {
         if self.writer.as_ref().is_some_and(|h| h.is_finished()) {
             if let Some(Err(e)) = self.writer.take().and_then(|h| h.join().ok()) {
-                self.toasts.error(format!("Enregistrement impossible : {e}"));
+                self.toasts.error(tr!("Enregistrement impossible : {e}", e = e));
                 // on réessaie dans 30 s (et à la fermeture)
                 let later = Instant::now() + Duration::from_secs(30);
                 self.dirty = Some((later, later));
@@ -303,8 +304,7 @@ impl App {
             if self.data.settings.notifications {
                 // une seule notification : des appels rapprochés s'écraseraient (retour de veille)
                 let titles: Vec<&str> = fired.iter().map(|f| f.1.as_str()).collect();
-                tray::notify("Rappel", &titles.join("
-"));
+                tray::notify(tr!("Rappel"), &titles.join("\n"));
             }
             self.touch();
             changed = true;
@@ -324,7 +324,8 @@ impl App {
         if let Some(d) = self.save_tick() {
             at(d);
         }
-        let title = self.pomo_label().map_or("Tâches".to_string(), |l| format!("{l} — Tâches"));
+        let app = tr!("Tâches");
+        let title = self.pomo_label().map_or(app.to_string(), |l| format!("{l} — {app}"));
         if title != self.title {
             tray::set_tip(&title);
             self.title = title;
@@ -415,17 +416,18 @@ impl App {
 
     fn phase_name(p: Phase) -> &'static str {
         match p {
-            Phase::Travail => "Travail",
-            Phase::Pause => "Pause",
-            Phase::Longue => "Longue pause",
+            Phase::Travail => tr!("Travail"),
+            Phase::Pause => tr!("Pause"),
+            Phase::Longue => tr!("Longue pause"),
         }
     }
 
     fn pomo_label(&self) -> Option<String> {
         let p = self.pomo.as_ref()?;
         let left = p.left().as_secs();
-        let pause = if p.running() { "" } else { " (en pause)" };
-        Some(format!("{:02}:{:02} {}{pause}", left / 60, left % 60, Self::phase_name(p.phase).to_lowercase()))
+        let phase = Self::phase_name(p.phase).to_lowercase();
+        let time = format!("{:02}:{:02} {phase}", left / 60, left % 60);
+        Some(if p.running() { time } else { tr!("{t} (en pause)", t = time) })
     }
 
     /// Mode Dodo : arrête le pomodoro et passe Pénombre en Nuit (sans attendre, sans rien si absent).
@@ -441,7 +443,7 @@ impl App {
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
             .spawn();
         if lance.is_ok() {
-            self.toasts.info("Bonne nuit : Pénombre passe en Nuit");
+            self.toasts.info(tr!("Bonne nuit : Pénombre passe en Nuit"));
         }
     }
 
@@ -449,14 +451,14 @@ impl App {
     pub fn pomodoro_toggle(&mut self) {
         if self.pomo.is_some() {
             self.pomo_stop();
-            self.toasts.info("Pomodoro arrêté");
+            self.toasts.info(tr!("Pomodoro arrêté"));
             return;
         }
         let id = if self.view == View::Pomodoro { self.pomo_task } else { self.sel };
         self.pomo_task = id;
         self.pomo_start(id);
-        let sur = id.and_then(|i| self.data.get(i)).map_or("session libre".to_string(), |t| format!("« {} »", t.title));
-        self.toasts.info(format!("Pomodoro : {} min, {sur}", self.minutes(Phase::Travail)));
+        let sur = id.and_then(|i| self.data.get(i)).map_or(tr!("session libre").to_string(), |t| tr!("« {t} »", t = t.title));
+        self.toasts.info(tr!("Pomodoro : {m} min, {sur}", m = self.minutes(Phase::Travail), sur = sur));
     }
 
     // ------------------------------------------------------------------ entrées externes
@@ -469,7 +471,7 @@ impl App {
         match std::env::var("TACHES_ESSAI").as_deref() {
             Ok("detail") => {
                 self.sel = self.data.tasks.iter().find(|t| t.sequential).map(|t| t.id);
-                self.new_text = "beurre demain 18h #courses !".into();
+                self.new_text = tr!("beurre demain 18h #courses !").into();
             }
             Ok("suggestions") => self.suggest_open = true,
             Ok("planifie") => self.view = View::Planned,
@@ -508,7 +510,7 @@ impl App {
         if let Some(i) = args.iter().position(|a| a == "--ajouter") {
             if let Some(text) = args.get(i + 1) {
                 if let Some(id) = self.add_parsed(text, View::List(DEFAULT_LIST)) {
-                    self.toasts.ok(format!("Ajoutée : {}", self.data.get(id).map_or("", |t| t.title.as_str())));
+                    self.toasts.ok(tr!("Ajoutée : {t}", t = self.data.get(id).map_or("", |t| t.title.as_str())));
                 }
             }
         }
@@ -590,7 +592,7 @@ impl App {
             Act::Delete(id) => {
                 if let Some(i) = self.data.tasks.iter().position(|t| t.id == id) {
                     let t = self.data.tasks.remove(i);
-                    self.toasts.info(format!("« {} » supprimée — Ctrl+Z pour annuler", t.title));
+                    self.toasts.info(tr!("« {t} » supprimée — Ctrl+Z pour annuler", t = t.title));
                     self.deleted = Some(t);
                     if self.sel == Some(id) {
                         self.sel = None;
@@ -611,7 +613,7 @@ impl App {
             }
             Act::MoveTo(id, list) => {
                 self.data.move_to(id, list);
-                self.toasts.info(format!("Déplacée vers {}", self.data.list_name(list)));
+                self.toasts.info(tr!("Déplacée vers {l}", l = self.data.list_name(list)));
                 self.touch();
             }
             Act::Reorder(id, before) => {
@@ -635,7 +637,7 @@ impl App {
             if self.data.list(t.list).is_none() {
                 t.list = DEFAULT_LIST; // sa liste a été supprimée entre-temps
             }
-            self.toasts.ok(format!("« {} » restaurée", t.title));
+            self.toasts.ok(tr!("« {t} » restaurée", t = t.title));
             self.sel = Some(t.id);
             self.data.tasks.push(t);
             self.touch();
@@ -659,7 +661,7 @@ impl App {
                 if let Some(t) = self.data.get_mut(id) {
                     t.my_day = Some(today);
                 }
-                self.toasts.info("Ajoutée à Ma journée");
+                self.toasts.info(tr!("Ajoutée à Ma journée"));
             }
             View::Important => {
                 if let Some(t) = self.data.get_mut(id) {
@@ -700,10 +702,10 @@ impl App {
     }
 
     fn new_list(&mut self) {
-        let id = self.data.add_list("Nouvelle liste");
+        let id = self.data.add_list(tr!("Nouvelle liste"));
         self.touch();
         self.set_view(View::List(id));
-        self.rename = Some((id, "Nouvelle liste".into()));
+        self.rename = Some((id, tr!("Nouvelle liste").into()));
     }
 
     fn set_dark(&mut self, ctx: &egui::Context, dark: Option<bool>) {
@@ -760,29 +762,29 @@ impl App {
     }
 
     fn planned_group(&self, t: &Task) -> &'static str {
-        let Some(d) = t.due.or(t.remind.map(|r| r.date())) else { return "Sans date" };
+        let Some(d) = t.due.or(t.remind.map(|r| r.date())) else { return tr!("Sans date") };
         let today = self.today;
         if d < today {
-            "En retard"
+            tr!("En retard")
         } else if d == today {
-            "Aujourd'hui"
+            tr!("Aujourd'hui")
         } else if d == today + CDur::days(1) {
-            "Demain"
+            tr!("Demain")
         } else if d < today + CDur::days(7) {
-            "Cette semaine"
+            tr!("Cette semaine")
         } else {
-            "Plus tard"
+            tr!("Plus tard")
         }
     }
 
     fn view_title(&self) -> String {
         match self.view {
-            View::MyDay => "Ma journée".into(),
-            View::Important => "Important".into(),
-            View::Planned => "Planifié".into(),
+            View::MyDay => tr!("Ma journée").into(),
+            View::Important => tr!("Important").into(),
+            View::Planned => tr!("Planifié").into(),
             View::List(id) => self.data.list_name(id).to_string(),
-            View::Search => "Recherche".into(),
-            View::Pomodoro => "Pomodoro".into(),
+            View::Search => tr!("Recherche").into(),
+            View::Pomodoro => tr!("Pomodoro").into(),
         }
     }
 
@@ -791,50 +793,51 @@ impl App {
     fn commands(&self) -> Vec<Command> {
         let sel = self.sel.is_some();
         let mut c = vec![
-            Command::new("new", "Nouvelle tâche").group("Tâches").keys("Ctrl+N").icon(Icon::Plus),
-            Command::new("toggle", "Cocher / décocher (compteur : +1)").group("Tâches").keys("Espace").icon(Icon::Check).enabled(sel),
-            Command::new("back", "Compteur : -1").group("Tâches").keys("Maj+Espace").enabled(sel),
-            Command::new("myday", "Ajouter à / retirer de Ma journée").group("Tâches").keys("Ctrl+D").icon(Icon::Sun).enabled(sel),
-            Command::new("star", "Important").group("Tâches").keys("Ctrl+I").icon(Icon::Star).enabled(sel),
-            Command::new("due", "Échéance…").group("Tâches").keys("Ctrl+T").icon(Icon::Clock).enabled(sel),
-            Command::new("edit", "Modifier le titre").group("Tâches").keys("Entrée").icon(Icon::Edit).enabled(sel),
-            Command::new("delete", "Supprimer la tâche").group("Tâches").keys("Suppr").icon(Icon::Trash).enabled(sel),
-            Command::new("undo", "Annuler (coche, suppression, palier)").group("Tâches").keys("Ctrl+Z").icon(Icon::Undo),
-            Command::new("up", "Monter la tâche").group("Tâches").keys("Alt+↑").icon(Icon::ArrowUp).enabled(sel && matches!(self.view, View::List(_))),
-            Command::new("down", "Descendre la tâche").group("Tâches").keys("Alt+↓").icon(Icon::ArrowDown).enabled(sel && matches!(self.view, View::List(_))),
-            Command::new("nav", "Tâche précédente / suivante").group("Tâches").keys("↑ ↓"),
-            Command::new("pomodoro", if self.pomo.is_some() { "Arrêter le pomodoro" } else { "Démarrer un pomodoro" }).group("Pomodoro").keys("Ctrl+P").icon(Icon::Clock),
-            Command::new("v:pomo", "Onglet Pomodoro").group("Pomodoro").keys("Ctrl+0").icon(Icon::Clock),
-            Command::new("pomo-play", "Pomodoro : démarrer / pause").group("Pomodoro").keys("Espace (onglet)"),
-            Command::new("pomo-skip", "Pomodoro : passer la phase").group("Pomodoro").enabled(self.pomo.is_some()),
-            Command::new("pomo-reset", "Pomodoro : réinitialiser").group("Pomodoro").enabled(self.pomo.is_some()),
-            Command::new("dodo", "Dodo : fin de journée (Pénombre en Nuit)").group("Journée").icon(Icon::Moon).enabled(self.penombre.is_some()),
-            Command::new("v:myday", "Ma journée").group("Affichage").keys("Ctrl+1").icon(Icon::Sun),
-            Command::new("v:important", "Important").group("Affichage").keys("Ctrl+2").icon(Icon::Star),
-            Command::new("v:planned", "Planifié").group("Affichage").keys("Ctrl+3").icon(Icon::Grid),
-            Command::new("v:tasks", "Tâches").group("Affichage").keys("Ctrl+4").icon(Icon::Home),
-            Command::new("lists", "Listes perso").group("Affichage").keys("Ctrl+5…9"),
-            Command::new("search", "Rechercher").group("Affichage").keys("Ctrl+F").icon(Icon::Search),
-            Command::new("suggest", "Suggestions pour Ma journée").group("Affichage").keys("Ctrl+J").icon(Icon::Bolt),
-            Command::new("suggest-add", "Ajouter la suggestion n°").group("Affichage").keys("1…9"),
-            Command::new("done", if self.show_done { "Masquer les tâches terminées" } else { "Afficher les tâches terminées" }).group("Affichage").keys("Ctrl+H").icon(Icon::Eye),
-            Command::new("newlist", "Nouvelle liste").group("Listes").keys("Ctrl+Maj+N").icon(Icon::Plus),
-            Command::new("rename", "Renommer la liste").group("Listes").keys("F2").icon(Icon::Edit).enabled(matches!(self.view, View::List(id) if id != DEFAULT_LIST)),
-            Command::new("dellist", "Supprimer la liste").group("Listes").icon(Icon::Trash).enabled(matches!(self.view, View::List(id) if id != DEFAULT_LIST)),
-            Command::new("settings", "Réglages").group("Réglages").keys("Ctrl+,").icon(Icon::Settings),
-            Command::new("theme", "Thème clair / sombre").group("Réglages").icon(if self.pal.dark { Icon::Sun } else { Icon::Moon }),
-            Command::new("mute", if self.data.settings.sons { "Couper les sons" } else { "Activer les sons" }).group("Réglages").icon(Icon::Mute),
-            Command::new("palette", "Palette de commandes").group("Réglages").keys("Ctrl+K").icon(Icon::Command),
-            Command::new("help", "Aide (raccourcis)").group("Réglages").keys("F1").icon(Icon::Help),
-            Command::new("hide", "Fermer la fenêtre (reste dans la zone de notification)").group("Réglages").keys("Échap Échap"),
-            Command::new("quit", "Quitter Tâches").group("Réglages").keys("Ctrl+Q").icon(Icon::Power),
+            Command::new("new", tr!("Nouvelle tâche")).group(tr!("Tâches")).keys("Ctrl+N").icon(Icon::Plus),
+            Command::new("toggle", tr!("Cocher / décocher (compteur : +1)")).group(tr!("Tâches")).keys("Espace").icon(Icon::Check).enabled(sel),
+            Command::new("back", tr!("Compteur : -1")).group(tr!("Tâches")).keys("Maj+Espace").enabled(sel),
+            Command::new("myday", tr!("Ajouter à / retirer de Ma journée")).group(tr!("Tâches")).keys("Ctrl+D").icon(Icon::Sun).enabled(sel),
+            Command::new("star", tr!("Important")).group(tr!("Tâches")).keys("Ctrl+I").icon(Icon::Star).enabled(sel),
+            Command::new("due", tr!("Échéance…")).group(tr!("Tâches")).keys("Ctrl+T").icon(Icon::Clock).enabled(sel),
+            Command::new("edit", tr!("Modifier le titre")).group(tr!("Tâches")).keys("Entrée").icon(Icon::Edit).enabled(sel),
+            Command::new("delete", tr!("Supprimer la tâche")).group(tr!("Tâches")).keys("Suppr").icon(Icon::Trash).enabled(sel),
+            Command::new("undo", tr!("Annuler (coche, suppression, palier)")).group(tr!("Tâches")).keys("Ctrl+Z").icon(Icon::Undo),
+            Command::new("up", tr!("Monter la tâche")).group(tr!("Tâches")).keys("Alt+↑").icon(Icon::ArrowUp).enabled(sel && matches!(self.view, View::List(_))),
+            Command::new("down", tr!("Descendre la tâche")).group(tr!("Tâches")).keys("Alt+↓").icon(Icon::ArrowDown).enabled(sel && matches!(self.view, View::List(_))),
+            Command::new("nav", tr!("Tâche précédente / suivante")).group(tr!("Tâches")).keys("↑ ↓"),
+            Command::new("pomodoro", if self.pomo.is_some() { tr!("Arrêter le pomodoro") } else { tr!("Démarrer un pomodoro") }).group(tr!("Pomodoro")).keys("Ctrl+P").icon(Icon::Clock),
+            Command::new("v:pomo", tr!("Onglet Pomodoro")).group(tr!("Pomodoro")).keys("Ctrl+0").icon(Icon::Clock),
+            Command::new("pomo-play", tr!("Pomodoro : démarrer / pause")).group(tr!("Pomodoro")).keys("Espace (onglet)"),
+            Command::new("pomo-skip", tr!("Pomodoro : passer la phase")).group(tr!("Pomodoro")).enabled(self.pomo.is_some()),
+            Command::new("pomo-reset", tr!("Pomodoro : réinitialiser")).group(tr!("Pomodoro")).enabled(self.pomo.is_some()),
+            Command::new("dodo", tr!("Dodo : fin de journée (Pénombre en Nuit)")).group(tr!("Journée")).icon(Icon::Moon).enabled(self.penombre.is_some()),
+            Command::new("v:myday", tr!("Ma journée")).group(tr!("Affichage")).keys("Ctrl+1").icon(Icon::Sun),
+            Command::new("v:important", tr!("Important")).group(tr!("Affichage")).keys("Ctrl+2").icon(Icon::Star),
+            Command::new("v:planned", tr!("Planifié")).group(tr!("Affichage")).keys("Ctrl+3").icon(Icon::Grid),
+            Command::new("v:tasks", tr!("Tâches")).group(tr!("Affichage")).keys("Ctrl+4").icon(Icon::Home),
+            Command::new("lists", tr!("Listes perso")).group(tr!("Affichage")).keys("Ctrl+5…9"),
+            Command::new("search", tr!("Rechercher")).group(tr!("Affichage")).keys("Ctrl+F").icon(Icon::Search),
+            Command::new("suggest", tr!("Suggestions pour Ma journée")).group(tr!("Affichage")).keys("Ctrl+J").icon(Icon::Bolt),
+            Command::new("suggest-add", tr!("Ajouter la suggestion n°")).group(tr!("Affichage")).keys("1…9"),
+            Command::new("done", if self.show_done { tr!("Masquer les tâches terminées") } else { tr!("Afficher les tâches terminées") }).group(tr!("Affichage")).keys("Ctrl+H").icon(Icon::Eye),
+            Command::new("newlist", tr!("Nouvelle liste")).group(tr!("Listes")).keys("Ctrl+Maj+N").icon(Icon::Plus),
+            Command::new("rename", tr!("Renommer la liste")).group(tr!("Listes")).keys("F2").icon(Icon::Edit).enabled(matches!(self.view, View::List(id) if id != DEFAULT_LIST)),
+            Command::new("dellist", tr!("Supprimer la liste")).group(tr!("Listes")).icon(Icon::Trash).enabled(matches!(self.view, View::List(id) if id != DEFAULT_LIST)),
+            Command::new("settings", tr!("Réglages")).group(tr!("Réglages")).keys("Ctrl+,").icon(Icon::Settings),
+            Command::new("theme", tr!("Thème clair / sombre")).group(tr!("Réglages")).icon(if self.pal.dark { Icon::Sun } else { Icon::Moon }),
+            Command::new("mute", if self.data.settings.sons { tr!("Couper les sons") } else { tr!("Activer les sons") }).group(tr!("Réglages")).icon(Icon::Mute),
+            Command::new("palette", tr!("Palette de commandes")).group(tr!("Réglages")).keys("Ctrl+K").icon(Icon::Command),
+            Command::new("help", tr!("Aide (raccourcis)")).group(tr!("Réglages")).keys("F1").icon(Icon::Help),
+            Command::new("hide", tr!("Fermer la fenêtre (reste dans la zone de notification)")).group(tr!("Réglages")).keys("Échap Échap"),
+            Command::new("quit", tr!("Quitter Tâches")).group(tr!("Réglages")).keys("Ctrl+Q").icon(Icon::Power),
         ];
         for l in &self.data.lists {
-            c.push(Command::new(format!("list:{}", l.id), format!("Aller à {}", l.name)).group("Listes").icon(list_icon(&l.icon)));
+            c.push(Command::new(format!("list:{}", l.id), tr!("Aller à {l}", l = self.data.list_label(l))).group(tr!("Listes")).icon(list_icon(&l.icon)));
             if sel {
-                c.push(Command::new(format!("move:{}", l.id), format!("Déplacer vers {}", l.name)).group("Tâches").icon(Icon::ArrowRight));
+                c.push(Command::new(format!("move:{}", l.id), tr!("Déplacer vers {l}", l = self.data.list_label(l))).group(tr!("Tâches")).icon(Icon::ArrowRight));
             }
         }
+        c.extend(socle::i18n::commands());
         c
     }
 
@@ -902,7 +905,11 @@ impl App {
             "hide" => self.out.hide = true,
             "quit" => self.out.quit = true,
             _ => {
-                if let Some(l) = id.strip_prefix("list:").and_then(|x| x.parse().ok()) {
+                if let Some(code) = socle::i18n::run_command(id) {
+                    self.data.settings.langue = code.into();
+                    self.detail_for = None; // champs date à réécrire dans la nouvelle langue
+                    self.touch();
+                } else if let Some(l) = id.strip_prefix("list:").and_then(|x| x.parse().ok()) {
                     self.set_view(View::List(l));
                 } else if let (Some(l), Some(t)) = (id.strip_prefix("move:").and_then(|x| x.parse().ok()), sel) {
                     self.apply(Act::MoveTo(t, l));
@@ -1094,9 +1101,9 @@ impl App {
             ui.horizontal(|ui| {
                 self.toasts.ui(ui, &pal);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new("Ctrl+K commandes · F1 aide").size(theme::taille::ETAT).color(pal.muted));
+                    ui.label(RichText::new(tr!("Ctrl+K commandes · F1 aide")).size(theme::taille::ETAT).color(pal.muted));
                     if let Some(l) = self.pomo_label() {
-                        let task = self.pomo.as_ref().and_then(|p| p.task).and_then(|id| self.data.get(id)).map_or("session libre".to_string(), |t| t.title.clone());
+                        let task = self.pomo.as_ref().and_then(|p| p.task).and_then(|id| self.data.get(id)).map_or(tr!("session libre").to_string(), |t| t.title.clone());
                         ui.label(RichText::new(format!("{l} · {task}  ")).size(theme::taille::ETAT).color(pal.live));
                     }
                 });
@@ -1162,7 +1169,7 @@ impl App {
         let p = self.pal.clone();
         let sid = Id::unique("recherche");
         let before = self.query.clone();
-        let r = socle::ui::search_field(ui, &p, sid, &mut self.query, "Rechercher (Ctrl+F)", ui.available_width());
+        let r = socle::ui::search_field(ui, &p, sid, &mut self.query, tr!("Rechercher (Ctrl+F)"), ui.available_width());
         if self.focus_search {
             r.request_focus();
             self.focus_search = false;
@@ -1178,7 +1185,7 @@ impl App {
             self.set_view(View::Search);
         }
         ui.add_space(8.0);
-        let smart = [(View::MyDay, Icon::Sun, "Ma journée"), (View::Important, Icon::Star, "Important"), (View::Planned, Icon::Grid, "Planifié"), (View::List(DEFAULT_LIST), Icon::Home, "Tâches")];
+        let smart = [(View::MyDay, Icon::Sun, tr!("Ma journée")), (View::Important, Icon::Star, tr!("Important")), (View::Planned, Icon::Grid, tr!("Planifié")), (View::List(DEFAULT_LIST), Icon::Home, tr!("Tâches"))];
         for (v, icon, label) in smart {
             let label = if let View::List(id) = v { self.data.list_name(id).to_string() } else { label.to_string() };
             let r = self.side_item(ui, icon, &label, self.count(v), self.view == v, Sense::click());
@@ -1191,7 +1198,7 @@ impl App {
         }
         {
             let v = View::Pomodoro;
-            let r = self.side_item(ui, Icon::Clock, "Pomodoro", 0, self.view == v, Sense::click());
+            let r = self.side_item(ui, Icon::Clock, tr!("Pomodoro"), 0, self.view == v, Sense::click());
             if r.clicked() {
                 self.set_view(v);
             }
@@ -1255,24 +1262,24 @@ impl App {
         });
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.horizontal(|ui| {
-                if icons::button(ui, Icon::Settings, 30.0, Look::tool(&p), "Réglages (Ctrl+,)").clicked() {
+                if icons::button(ui, Icon::Settings, 30.0, Look::tool(&p), tr!("Réglages (Ctrl+,)")).clicked() {
                     self.settings_open = true;
                 }
                 let ti = if p.dark { Icon::Sun } else { Icon::Moon };
-                if icons::button(ui, ti, 30.0, Look::tool(&p), "Thème clair / sombre").clicked() {
+                if icons::button(ui, ti, 30.0, Look::tool(&p), tr!("Thème clair / sombre")).clicked() {
                     let d = !p.dark;
                     self.set_dark(ui.ctx(), Some(d));
                 }
                 let si = if self.data.settings.sons { Icon::Volume } else { Icon::Mute };
-                if icons::button(ui, si, 30.0, Look::tool(&p), "Sons").clicked() {
+                if icons::button(ui, si, 30.0, Look::tool(&p), tr!("Sons")).clicked() {
                     self.data.settings.sons = !self.data.settings.sons;
                     self.touch();
                 }
-                if icons::button(ui, Icon::Help, 30.0, Look::tool(&p), "Aide (F1)").clicked() {
+                if icons::button(ui, Icon::Help, 30.0, Look::tool(&p), tr!("Aide (F1)")).clicked() {
                     self.help = true;
                 }
             });
-            if icons::wide(ui, Icon::Plus, "Nouvelle liste", "Ctrl+Maj+N", ui.available_width(), None, &p).clicked() {
+            if icons::wide(ui, Icon::Plus, tr!("Nouvelle liste"), &socle::i18n::keys("Ctrl+Maj+N"), ui.available_width(), None, &p).clicked() {
                 self.new_list();
             }
         });
@@ -1280,14 +1287,14 @@ impl App {
 
     fn list_menu(&mut self, r: &egui::Response, id: u64) {
         r.context_menu(|ui| {
-            if ui.button("Renommer   F2").clicked() {
+            if ui.button(tr!("Renommer   F2")).clicked() {
                 self.rename = Some((id, self.data.list_name(id).to_string()));
                 ui.close();
             }
-            ui.menu_button("Icône", |ui| {
+            ui.menu_button(tr!("Icône"), |ui| {
                 egui::Grid::new("icones").spacing(vec2(2.0, 2.0)).show(ui, |ui| {
                     for (i, (name, icon)) in LIST_ICONS.iter().enumerate() {
-                        if icons::button(ui, *icon, 30.0, Look::tool(&self.pal), name).clicked() {
+                        if icons::button(ui, *icon, 30.0, Look::tool(&self.pal), tr!(name)).clicked() {
                             if let Some(l) = self.data.lists.iter_mut().find(|l| l.id == id) {
                                 l.icon = name.to_string();
                             }
@@ -1301,18 +1308,18 @@ impl App {
                 });
             });
             let i = self.data.lists.iter().position(|l| l.id == id).unwrap_or(0);
-            if i > 1 && ui.button("Monter").clicked() {
+            if i > 1 && ui.button(tr!("Monter")).clicked() {
                 self.data.lists.swap(i, i - 1);
                 self.touch();
                 ui.close();
             }
-            if i + 1 < self.data.lists.len() && ui.button("Descendre").clicked() {
+            if i + 1 < self.data.lists.len() && ui.button(tr!("Descendre")).clicked() {
                 self.data.lists.swap(i, i + 1);
                 self.touch();
                 ui.close();
             }
             ui.separator();
-            if ui.button(RichText::new("Supprimer la liste…").color(self.pal.del)).clicked() {
+            if ui.button(RichText::new(tr!("Supprimer la liste…")).color(self.pal.del)).clicked() {
                 self.confirm_delete_list = Some(id);
                 ui.close();
             }
@@ -1340,12 +1347,12 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if self.view == View::MyDay {
                     let look = if self.suggest_open { Look::active(&p) } else { Look::tool(&p) };
-                    if icons::button(ui, Icon::Bolt, 32.0, look, "Suggestions (Ctrl+J)").clicked() {
+                    if icons::button(ui, Icon::Bolt, 32.0, look, tr!("Suggestions (Ctrl+J)")).clicked() {
                         self.suggest_open = !self.suggest_open;
                     }
                 }
                 let eye = if self.show_done { Look::active(&p) } else { Look::tool(&p) };
-                if icons::button(ui, Icon::Eye, 32.0, eye, "Tâches terminées (Ctrl+H)").clicked() {
+                if icons::button(ui, Icon::Eye, 32.0, eye, tr!("Tâches terminées (Ctrl+H)")).clicked() {
                     self.show_done = !self.show_done;
                 }
             });
@@ -1367,10 +1374,10 @@ impl App {
             if act.is_empty() && done.is_empty() {
                 ui.add_space(30.0);
                 let msg = match self.view {
-                    View::MyDay => "Concentre-toi sur ta journée. Ajoute une tâche, ou ouvre les suggestions (Ctrl+J).",
-                    View::Search if self.query.trim().is_empty() => "Tape pour chercher dans les titres, notes et étapes.",
-                    View::Search => "Aucun résultat.",
-                    _ => "Rien ici pour l'instant.",
+                    View::MyDay => tr!("Concentre-toi sur ta journée. Ajoute une tâche, ou ouvre les suggestions (Ctrl+J)."),
+                    View::Search if self.query.trim().is_empty() => tr!("Tape pour chercher dans les titres, notes et étapes."),
+                    View::Search => tr!("Aucun résultat."),
+                    _ => tr!("Rien ici pour l'instant."),
                 };
                 ui.vertical_centered(|ui| ui.label(RichText::new(msg).color(p.muted)));
             }
@@ -1388,7 +1395,8 @@ impl App {
             }
             if !done.is_empty() {
                 ui.add_space(8.0);
-                let label = format!("{}  Terminées ({})", if self.show_done { "▾" } else { "▸" }, done.len());
+                let arrow = if self.show_done { "▾" } else { "▸" };
+                let label = tr!("{a}  Terminées ({k})", a = arrow, k = done.len());
                 if ui.add(egui::Label::new(RichText::new(label).color(p.muted).size(theme::taille::META)).sense(Sense::click())).clicked() {
                     self.show_done = !self.show_done;
                 }
@@ -1434,7 +1442,7 @@ impl App {
                     job.append(&text[at..], 0.0, plain);
                     ui.fonts_mut(|f| f.layout_job(job))
                 };
-                let r = ui.add(egui::TextEdit::singleline(&mut self.new_text).id(id).frame(Frame::NONE).hint_text("Ajouter une tâche   (ex. : beurre demain 18h #courses !)").desired_width(w - 50.0).font(font.clone()).layouter(&mut layouter));
+                let r = ui.add(egui::TextEdit::singleline(&mut self.new_text).id(id).frame(Frame::NONE).hint_text(tr!("Ajouter une tâche   (ex. : beurre demain 18h #courses !)")).desired_width(w - 50.0).font(font.clone()).layouter(&mut layouter));
                 if self.focus_new {
                     r.request_focus();
                     self.focus_new = false;
@@ -1453,27 +1461,26 @@ impl App {
                 let parsed = nlp::parse(&self.new_text, n);
                 let mut bits: Vec<String> = Vec::new();
                 if let Some(d) = parsed.due {
-                    bits.push(format!("Échéance : {}", nlp::describe(d, None, self.today)));
+                    bits.push(tr!("Échéance : {d}", d = nlp::describe(d, None, self.today)));
                 }
                 if let Some(r) = parsed.remind {
-                    bits.push(format!("Rappel : {}", nlp::describe(r.date(), Some(r.time()), self.today)));
+                    bits.push(tr!("Rappel : {d}", d = nlp::describe(r.date(), Some(r.time()), self.today)));
                 }
                 if let Some(l) = &parsed.list {
-                    let f = socle::fuzzy::fold(l);
-                    let exists = self.data.lists.iter().any(|x| socle::fuzzy::fold(&x.name) == f);
-                    bits.push(format!("Liste : {l}{}", if exists { "" } else { " (nouvelle)" }));
+                    let exists = self.data.find_list(l).is_some();
+                    bits.push(if exists { tr!("Liste : {l}", l = l) } else { tr!("Liste : {l} (nouvelle)", l = l) });
                 }
                 if parsed.important {
-                    bits.push("Important".into());
+                    bits.push(tr!("Important").into());
                 }
                 if let Some(k) = parsed.target {
-                    bits.push(format!("À faire {k} fois"));
+                    bits.push(tr!("À faire {n} fois|À faire {n} fois", n = k));
                 }
                 if !bits.is_empty() {
                     ui.add_space(2.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.add_space(26.0);
-                        ui.label(RichText::new(format!("« {} »  ·  {}", parsed.title, bits.join("  ·  "))).size(theme::taille::META).color(p.accent));
+                        ui.label(RichText::new(format!("{}  ·  {}", tr!("« {t} »", t = parsed.title), bits.join("  ·  "))).size(theme::taille::META).color(p.accent));
                     });
                 }
             }
@@ -1494,37 +1501,37 @@ impl App {
             m.push((self.data.list_name(t.list).to_string(), p.muted));
         }
         if t.in_my_day(today) && self.view != View::MyDay {
-            m.push(("Ma journée".into(), p.muted));
+            m.push((tr!("Ma journée").into(), p.muted));
         }
         if let Some(d) = t.due {
             let late = d < today && !t.is_done();
-            m.push((format!("Échéance {}", nlp::describe(d, None, today)), if late { p.del } else if d == today { p.accent } else { p.muted }));
+            m.push((tr!("Échéance {d}", d = nlp::describe(d, None, today)), if late { p.del } else if d == today { p.accent } else { p.muted }));
         }
         if let Some(r) = t.remind {
             if !t.reminded || r.date() >= today {
-                m.push((format!("Rappel {}", nlp::describe(r.date(), Some(r.time()), today)), p.muted));
+                m.push((tr!("Rappel {d}", d = nlp::describe(r.date(), Some(r.time()), today)), p.muted));
             }
         }
         if t.target > 0 {
             let per = match t.reset {
                 Reset::Jamais => "",
-                Reset::Jour => " · chaque jour",
-                Reset::Semaine => " · chaque semaine",
+                Reset::Jour => tr!("· chaque jour"),
+                Reset::Semaine => tr!("· chaque semaine"),
             };
-            m.push((format!("{}/{}{per}", t.count, t.target), p.accent));
+            m.push((format!("{}/{} {per}", t.count, t.target).trim_end().to_string(), p.accent));
         }
         if !t.steps.is_empty() {
             let k = t.steps_done();
             match (t.sequential, t.next_step()) {
-                (true, Some(i)) => m.push((format!("Étape {}/{} : {}", i + 1, t.steps.len(), t.steps[i].title), p.text)),
-                _ => m.push((format!("{k}/{} étapes", t.steps.len()), p.muted)),
+                (true, Some(i)) => m.push((tr!("Étape {i}/{total} : {t}", i = i + 1, total = t.steps.len(), t = t.steps[i].title), p.text)),
+                _ => m.push((tr!("{k}/{n} étape|{k}/{n} étapes", k = k, n = t.steps.len()), p.muted)),
             }
         }
         if t.spent >= 60 {
             m.push((fmt_spent(t.spent), p.muted));
         }
         if !t.note.trim().is_empty() {
-            m.push(("Note".into(), p.muted));
+            m.push((tr!("Note").into(), p.muted));
         }
         m
     }
@@ -1586,7 +1593,7 @@ impl App {
             ui.painter().circle_stroke(c, cr, Stroke::new(1.5, if r.hovered() { p.accent } else { p.muted }));
         }
         let check = ui.interact(Rect::from_center_size(c, vec2(30.0, 30.0)), Id::unique(("coche", id)), Sense::click());
-        let tip = if t.target > 0 && !done { format!("+1 ({}/{})", t.count, t.target) } else if done { "Décocher".into() } else { "Terminer".into() };
+        let tip = if t.target > 0 && !done { format!("+1 ({}/{})", t.count, t.target) } else if done { tr!("Décocher").into() } else { tr!("Terminer").into() };
         let check = check.on_hover_text(tip);
         if check.clicked() {
             acts.push(Act::Toggle(id));
@@ -1601,7 +1608,7 @@ impl App {
         if t.important {
             ui.painter().circle_filled(star_r.center(), 3.0, GOLD);
         }
-        if star.on_hover_text("Important (Ctrl+I)").clicked() {
+        if star.on_hover_text(tr!("Important (Ctrl+I)")).clicked() {
             acts.push(Act::Star(id));
         }
         let mut right = star_r.left() - 6.0;
@@ -1612,7 +1619,7 @@ impl App {
             let ur = Rect::from_min_max(pos2(right - 70.0, card.center().y - 12.0), pos2(right, card.center().y + 12.0));
             let u = ui.interact(ur, Id::unique(("annuler", id)), Sense::click());
             ui.painter().rect_filled(ur, CornerRadius::same(6), if u.hovered() { p.hover_bg } else { p.code });
-            ui.painter().text(ur.center(), egui::Align2::CENTER_CENTER, format!("Annuler {}", left.ceil().max(1.0) as i32), FontId::proportional(theme::taille::META), p.accent);
+            ui.painter().text(ur.center(), egui::Align2::CENTER_CENTER, tr!("Annuler {s}", s = left.ceil().max(1.0) as i32), FontId::proportional(theme::taille::META), p.accent);
             if u.clicked() {
                 acts.push(Act::Toggle(id));
             }
@@ -1677,28 +1684,28 @@ impl App {
         }
         let today = self.today;
         r.context_menu(|ui| {
-            if ui.button(if t.in_my_day(today) { "Retirer de Ma journée   Ctrl+D" } else { "Ajouter à Ma journée   Ctrl+D" }).clicked() {
+            if ui.button(if t.in_my_day(today) { tr!("Retirer de Ma journée   Ctrl+D") } else { tr!("Ajouter à Ma journée   Ctrl+D") }).clicked() {
                 acts.push(Act::MyDay(id));
                 ui.close();
             }
-            if ui.button(if t.important { "Retirer l'importance   Ctrl+I" } else { "Important   Ctrl+I" }).clicked() {
+            if ui.button(if t.important { tr!("Retirer l'importance   Ctrl+I") } else { tr!("Important   Ctrl+I") }).clicked() {
                 acts.push(Act::Star(id));
                 ui.close();
             }
-            if ui.button(if self.pomo.as_ref().is_some_and(|x| x.task == Some(id)) { "Arrêter le pomodoro" } else { "Démarrer un pomodoro" }).clicked() {
+            if ui.button(if self.pomo.as_ref().is_some_and(|x| x.task == Some(id)) { tr!("Arrêter le pomodoro") } else { tr!("Démarrer un pomodoro") }).clicked() {
                 acts.push(Act::Pomo(id));
                 ui.close();
             }
-            ui.menu_button("Déplacer vers", |ui| {
+            ui.menu_button(tr!("Déplacer vers"), |ui| {
                 for l in &self.data.lists {
-                    if l.id != t.list && ui.button(&l.name).clicked() {
+                    if l.id != t.list && ui.button(self.data.list_label(l)).clicked() {
                         acts.push(Act::MoveTo(id, l.id));
                         ui.close();
                     }
                 }
             });
             ui.separator();
-            if ui.button(RichText::new("Supprimer   Suppr").color(p.del)).clicked() {
+            if ui.button(RichText::new(tr!("Supprimer   Suppr")).color(p.del)).clicked() {
                 acts.push(Act::Delete(id));
                 ui.close();
             }
@@ -1711,7 +1718,7 @@ impl App {
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
             icons::paint(ui.painter(), r, Icon::Clock, p.accent);
-            ui.label(RichText::new("Pomodoro").size(24.0).color(p.text));
+            ui.label(RichText::new(tr!("Pomodoro")).size(24.0).color(p.text));
         });
         let every = self.data.settings.pomo_cycles.max(1);
         let (phase, left, len, cycles, running, active) = match &self.pomo {
@@ -1746,10 +1753,10 @@ impl App {
         let secs = left.as_secs() + u64::from(running && left.subsec_millis() > 0);
         let big = (d * 0.22).clamp(36.0, 84.0);
         paint.text(c - vec2(0.0, big * 0.15), egui::Align2::CENTER_CENTER, format!("{:02}:{:02}", secs / 60, secs % 60), FontId::proportional(big), p.text);
-        let sub = if phase == Phase::Travail { format!("Travail {rank}/{every}") } else { format!("{} · {rank}/{every}", Self::phase_name(phase)) };
+        let sub = if phase == Phase::Travail { format!("{} {rank}/{every}", Self::phase_name(phase)) } else { format!("{} · {rank}/{every}", Self::phase_name(phase)) };
         paint.text(c + vec2(0.0, big * 0.55), egui::Align2::CENTER_CENTER, sub, FontId::proportional(theme::taille::TITRE + 1.0), color);
         if active && !running {
-            paint.text(c + vec2(0.0, big * 0.55 + 24.0), egui::Align2::CENTER_CENTER, "en pause", FontId::proportional(theme::taille::META), p.muted);
+            paint.text(c + vec2(0.0, big * 0.55 + 24.0), egui::Align2::CENTER_CENTER, tr!("en pause"), FontId::proportional(theme::taille::META), p.muted);
         }
         // animation fluide seulement pendant que le minuteur tourne (CPU ~0 en pause)
         if running {
@@ -1761,18 +1768,18 @@ impl App {
         ui.horizontal(|ui| {
             ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
             let (icon, label) = match (active, running) {
-                (false, _) => (Icon::Play, "Démarrer"),
-                (true, true) => (Icon::Pause, "Pause"),
-                (true, false) => (Icon::Play, "Reprendre"),
+                (false, _) => (Icon::Play, tr!("Démarrer")),
+                (true, true) => (Icon::Pause, tr!("Pause")),
+                (true, false) => (Icon::Play, tr!("Reprendre")),
             };
             if icons::wide(ui, icon, label, "", bw, Some((color, p.on_accent)), &p).clicked() {
                 self.pomo_play_pause();
             }
             ui.add_enabled_ui(active, |ui| {
-                if icons::wide(ui, Icon::Next, "Passer", "", bw, None, &p).on_hover_text("Phase suivante (le travail fait est compté)").clicked() {
+                if icons::wide(ui, Icon::Next, tr!("Passer"), "", bw, None, &p).on_hover_text(tr!("Phase suivante (le travail fait est compté)")).clicked() {
                     self.pomo_next(true);
                 }
-                if icons::wide(ui, Icon::Reset, "Réinitialiser", "", bw, None, &p).on_hover_text("Arrête et revient au début (le travail fait est compté)").clicked() {
+                if icons::wide(ui, Icon::Reset, tr!("Réinitialiser"), "", bw, None, &p).on_hover_text(tr!("Arrête et revient au début (le travail fait est compté)")).clicked() {
                     self.pomo_stop();
                 }
             });
@@ -1783,14 +1790,14 @@ impl App {
         let mut cands: Vec<(u64, String, bool)> = self.data.tasks.iter().filter(|t| !t.is_done()).map(|t| (t.id, t.title.clone(), t.in_my_day(today))).collect();
         cands.sort_by_key(|c| !c.2);
         let cur = self.pomo.as_ref().map_or(self.pomo_task, |x| x.task);
-        let cur_name = cur.and_then(|i| self.data.get(i)).map_or("Session libre".to_string(), |t| t.title.clone());
+        let cur_name = cur.and_then(|i| self.data.get(i)).map_or(tr!("Session libre").to_string(), |t| t.title.clone());
         let mut pick = cur;
         ui.horizontal(|ui| {
             let w = 320.0;
             ui.add_space(((ui.available_width() - w - 60.0) / 2.0).max(0.0));
-            ui.label(RichText::new("Tâche").color(p.muted));
+            ui.label(RichText::new(tr!("Tâche")).color(p.muted));
             egui::ComboBox::from_id_salt("pomo-tache").selected_text(cur_name).width(w).show_ui(ui, |ui| {
-                ui.selectable_value(&mut pick, None, "Session libre");
+                ui.selectable_value(&mut pick, None, tr!("Session libre"));
                 for (id, title, _) in &cands {
                     ui.selectable_value(&mut pick, Some(*id), title);
                 }
@@ -1803,9 +1810,9 @@ impl App {
             }
         }
         ui.add_space(6.0);
-        let mut stats = format!("Sessions libres : {}", fmt_spent(self.data.free_spent));
+        let mut stats = tr!("Sessions libres : {t}", t = fmt_spent(self.data.free_spent));
         if let Some(t) = pick.and_then(|i| self.data.get(i)) {
-            stats = format!("Sur « {} » : {}   ·   {stats}", t.title, fmt_spent(t.spent));
+            stats = format!("{}   ·   {stats}", tr!("Sur « {t} » : {d}", t = t.title, d = fmt_spent(t.spent)));
         }
         ui.vertical_centered(|ui| ui.label(RichText::new(stats).size(theme::taille::META).color(p.muted)));
     }
@@ -1813,19 +1820,19 @@ impl App {
     fn suggestions_ui(&mut self, ui: &mut Ui, acts: &mut Vec<Act>, n: NaiveDateTime) {
         let p = self.pal.clone();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Suggestions").size(theme::taille::TITRE).color(p.text));
+            ui.label(RichText::new(tr!("Suggestions")).size(theme::taille::TITRE).color(p.text));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if icons::button(ui, Icon::Close, 28.0, Look::tool(&p), "Fermer (Échap)").clicked() {
+                if icons::button(ui, Icon::Close, 28.0, Look::tool(&p), tr!("Fermer (Échap)")).clicked() {
                     self.suggest_open = false;
                 }
             });
         });
-        ui.label(RichText::new("Touche 1 à 9 pour ajouter à Ma journée").size(theme::taille::META).color(p.muted));
+        ui.label(RichText::new(tr!("Touche 1 à 9 pour ajouter à Ma journée")).size(theme::taille::META).color(p.muted));
         ui.add_space(6.0);
         let sug = self.data.suggestions(n);
         if sug.is_empty() {
             ui.add_space(20.0);
-            ui.label(RichText::new("Rien à suggérer : tout est à jour.").color(p.muted));
+            ui.label(RichText::new(tr!("Rien à suggérer : tout est à jour.")).color(p.muted));
             return;
         }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -1845,7 +1852,7 @@ impl App {
                     ui.painter().text(b.center(), egui::Align2::CENTER_CENTER, (k + 1).to_string(), FontId::proportional(11.0), p.muted);
                 }
                 let sub = match (why, t.due) {
-                    (Why::EnRetard, Some(d)) => format!("{} · échéance {}", self.data.list_name(t.list), nlp::describe(d, None, self.today)),
+                    (Why::EnRetard, Some(d)) => tr!("{l} · échéance {d}", l = self.data.list_name(t.list), d = nlp::describe(d, None, self.today)),
                     _ => self.data.list_name(t.list).to_string(),
                 };
                 socle::ui::paint_text_left(ui, Rect::from_min_max(rect.min, pos2(rect.right(), rect.center().y + 2.0)), rect.left() + 34.0, &t.title, FontId::proportional(theme::taille::TEXTE), p.text, rect.width() - 80.0);
@@ -1854,7 +1861,7 @@ impl App {
                 let plus = ui.interact(pr, Id::unique(("sug", id)), Sense::click());
                 ui.painter().rect_filled(pr, CornerRadius::same(13), if plus.hovered() { p.accent } else { p.code });
                 icons::paint(ui.painter(), pr.shrink(6.0), Icon::Plus, if plus.hovered() { p.on_accent } else { p.accent });
-                if plus.on_hover_text("Ajouter à Ma journée").clicked() || r.clicked() {
+                if plus.on_hover_text(tr!("Ajouter à Ma journée")).clicked() || r.clicked() {
                     acts.push(Act::AddSuggestion(*id));
                 }
             }
@@ -1898,10 +1905,10 @@ impl App {
             }
             changed |= te.changed();
             let imp = t.important;
-            if icons::button(ui, Icon::Star, 28.0, Look { fg: if imp { GOLD } else { p.muted }, ..Look::tool(&p) }, "Important (Ctrl+I)").clicked() {
+            if icons::button(ui, Icon::Star, 28.0, Look { fg: if imp { GOLD } else { p.muted }, ..Look::tool(&p) }, tr!("Important (Ctrl+I)")).clicked() {
                 acts.push(Act::Star(id));
             }
-            if icons::button(ui, Icon::Close, 28.0, Look::tool(&p), "Fermer (Échap)").clicked() {
+            if icons::button(ui, Icon::Close, 28.0, Look::tool(&p), tr!("Fermer (Échap)")).clicked() {
                 self.sel = None;
             }
         });
@@ -1913,7 +1920,7 @@ impl App {
             if total > 0 {
                 let k = t.steps_done();
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("Étapes {k}/{total}")).size(theme::taille::META).color(p.muted));
+                    ui.label(RichText::new(tr!("Étapes {k}/{total}", k = k, total = total)).size(theme::taille::META).color(p.muted));
                     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width() - 4.0, 4.0), Sense::hover());
                     ui.painter().rect_filled(bar, CornerRadius::same(2), p.border);
                     ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * k as f32 / total as f32, 4.0)), CornerRadius::same(2), p.accent);
@@ -1950,16 +1957,16 @@ impl App {
                 let col = if s.done || locked { p.muted } else { p.text };
                 let te = ui.add(egui::TextEdit::singleline(&mut s.title).text_color(col).desired_width(ui.available_width() - 30.0).frame(Frame::NONE).id(Id::unique(("d-etape-txt", id, i))));
                 changed |= te.changed();
-                if icons::button(ui, Icon::Close, 22.0, Look::tool(&p), "Supprimer l'étape").clicked() {
+                if icons::button(ui, Icon::Close, 22.0, Look::tool(&p), tr!("Supprimer l'étape")).clicked() {
                     remove = Some(i);
                 }
             });
         }
         if hidden > 0 {
-            if ui.add(egui::Label::new(RichText::new(format!("+ {hidden} étape(s) à débloquer — voir")).size(theme::taille::META).color(p.muted)).sense(Sense::click())).clicked() {
+            if ui.add(egui::Label::new(RichText::new(tr!("+ {n} étape à débloquer — voir|+ {n} étapes à débloquer — voir", n = hidden)).size(theme::taille::META).color(p.muted)).sense(Sense::click())).clicked() {
                 self.all_steps = true;
             }
-        } else if seq && self.all_steps && ui.add(egui::Label::new(RichText::new("Masquer les étapes suivantes").size(theme::taille::META).color(p.muted)).sense(Sense::click())).clicked() {
+        } else if seq && self.all_steps && ui.add(egui::Label::new(RichText::new(tr!("Masquer les étapes suivantes")).size(theme::taille::META).color(p.muted)).sense(Sense::click())).clicked() {
             self.all_steps = false;
         }
         if let Some(i) = remove {
@@ -1969,7 +1976,7 @@ impl App {
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
             icons::paint(ui.painter(), r.shrink(3.0), Icon::Plus, p.accent);
-            let te = ui.add(egui::TextEdit::singleline(&mut self.step_text).hint_text("Ajouter une étape").desired_width(ui.available_width()).frame(Frame::NONE).id(Id::unique("d-nouvelle-etape")));
+            let te = ui.add(egui::TextEdit::singleline(&mut self.step_text).hint_text(tr!("Ajouter une étape")).desired_width(ui.available_width()).frame(Frame::NONE).id(Id::unique("d-nouvelle-etape")));
             if te.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !self.step_text.trim().is_empty() {
                 let title = std::mem::take(&mut self.step_text).trim().to_string();
                 self.data.tasks[ix].steps.push(Step { title, done: false });
@@ -1982,7 +1989,7 @@ impl App {
         });
         {
             let t = &mut self.data.tasks[ix];
-            if ui.checkbox(&mut t.sequential, "Étapes débloquées une à une").on_hover_text("Seule l'étape suivante est visible ; la dernière termine la tâche").changed() {
+            if ui.checkbox(&mut t.sequential, tr!("Étapes débloquées une à une")).on_hover_text(tr!("Seule l'étape suivante est visible ; la dernière termine la tâche")).changed() {
                 changed = true;
             }
         }
@@ -1991,16 +1998,16 @@ impl App {
         // Ma journée
         {
             let mine = self.data.tasks[ix].in_my_day(today);
-            let label = if mine { "Dans Ma journée (retirer)" } else { "Ajouter à Ma journée" };
+            let label = if mine { tr!("Dans Ma journée (retirer)") } else { tr!("Ajouter à Ma journée") };
             if icons::wide(ui, Icon::Sun, label, "Ctrl+D", ui.available_width(), None, &p).clicked() {
                 acts.push(Act::MyDay(id));
             }
         }
         ui.add_space(6.0);
         // échéance
-        ui.label(RichText::new("ÉCHÉANCE").size(theme::taille::ENTETE).color(p.muted));
+        ui.label(RichText::new(tr!("ÉCHÉANCE")).size(theme::taille::ENTETE).color(p.muted));
         let due_id = Id::unique("d-echeance");
-        let te = ui.add(egui::TextEdit::singleline(&mut self.due_text).id(due_id).hint_text("demain, lundi, le 12, 3 déc…").desired_width(ui.available_width()));
+        let te = ui.add(egui::TextEdit::singleline(&mut self.due_text).id(due_id).hint_text(tr!("demain, lundi, le 12, 3 déc…")).desired_width(ui.available_width()));
         if self.focus_due {
             te.request_focus();
             self.focus_due = false;
@@ -2009,7 +2016,7 @@ impl App {
         if te.has_focus() && !self.due_text.trim().is_empty() {
             let msg = match nlp::parse_when(&self.due_text, n) {
                 Some((d, _)) => format!("→ {}", nlp::describe(d, None, today)),
-                None => "pas compris".into(),
+                None => tr!("pas compris").into(),
             };
             ui.label(RichText::new(msg).size(theme::taille::META).color(p.accent));
         }
@@ -2025,7 +2032,7 @@ impl App {
             changed = true;
         }
         ui.horizontal_wrapped(|ui| {
-            let quick = [("Aujourd'hui", Some(today)), ("Demain", Some(today + CDur::days(1))), ("Semaine pro.", Some(week_start(today) + CDur::days(7))), ("Aucune", None)];
+            let quick = [(tr!("Aujourd'hui"), Some(today)), (tr!("Demain"), Some(today + CDur::days(1))), (tr!("Semaine pro."), Some(week_start(today) + CDur::days(7))), (tr!("Aucune"), None)];
             for (label, d) in quick {
                 if ui.small_button(label).clicked() {
                     self.data.tasks[ix].due = d;
@@ -2036,13 +2043,13 @@ impl App {
         });
         ui.add_space(6.0);
         // rappel
-        ui.label(RichText::new("RAPPEL").size(theme::taille::ENTETE).color(p.muted));
-        let te = ui.add(egui::TextEdit::singleline(&mut self.remind_text).id(Id::unique("d-rappel")).hint_text("18h, demain 9h, dans 2 h…").desired_width(ui.available_width()));
+        ui.label(RichText::new(tr!("RAPPEL")).size(theme::taille::ENTETE).color(p.muted));
+        let te = ui.add(egui::TextEdit::singleline(&mut self.remind_text).id(Id::unique("d-rappel")).hint_text(tr!("18h, demain 9h, dans 2 h…")).desired_width(ui.available_width()));
         self.remind_edited |= te.changed();
         if te.has_focus() && !self.remind_text.trim().is_empty() {
             let msg = match nlp::parse_when(&self.remind_text, n) {
                 Some((d, t)) => format!("→ {}", nlp::describe(d, Some(t.unwrap_or(nine())), today)),
-                None => "pas compris".into(),
+                None => tr!("pas compris").into(),
             };
             ui.label(RichText::new(msg).size(theme::taille::META).color(p.accent));
         }
@@ -2060,9 +2067,10 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             let in1h = n + CDur::hours(1);
             let soir = today.and_hms_opt(19, 0, 0).unwrap_or(n);
-            let quick = [("Dans 1 h", Some(in1h.with_second(0).unwrap_or(in1h))), ("Ce soir", if soir > n { Some(soir) } else { None }), ("Demain 9h", Some((today + CDur::days(1)).and_time(nine()))), ("Aucun", None)];
+            let tonight = tr!("Ce soir");
+            let quick = [(tr!("Dans 1 h"), Some(in1h.with_second(0).unwrap_or(in1h))), (tonight, if soir > n { Some(soir) } else { None }), (tr!("Demain 9h"), Some((today + CDur::days(1)).and_time(nine()))), (tr!("Aucun"), None)];
             for (label, r) in quick {
-                if label == "Ce soir" && r.is_none() {
+                if label == tonight && r.is_none() {
                     continue;
                 }
                 if ui.small_button(label).clicked() {
@@ -2076,13 +2084,13 @@ impl App {
         });
         ui.add_space(6.0);
         // compteur
-        ui.label(RichText::new("COMPTEUR (HABITUDE)").size(theme::taille::ENTETE).color(p.muted));
+        ui.label(RichText::new(tr!("COMPTEUR (HABITUDE)")).size(theme::taille::ENTETE).color(p.muted));
         {
             let t = &mut self.data.tasks[ix];
             ui.horizontal(|ui| {
-                ui.label("À faire");
+                ui.label(tr!("À faire"));
                 let r = ui.add(egui::DragValue::new(&mut t.target).range(0..=999).speed(0.1));
-                ui.label(if t.target == 0 { "fois (0 = sans compteur)" } else { "fois" });
+                ui.label(if t.target == 0 { tr!("fois (0 : sans compteur)") } else { tr!("fois") });
                 if r.changed() {
                     t.count = t.count.min(t.target);
                     if t.target > 0 && t.count < t.target && t.done_at.is_some() {
@@ -2100,14 +2108,14 @@ impl App {
                     if ui.small_button("+1").clicked() {
                         acts.push(Act::Toggle(id));
                     }
-                    if ui.small_button("Zéro").clicked() {
+                    if ui.small_button(tr!("Zéro")).clicked() {
                         t.count = 0;
                         t.done_at = None;
                         changed = true;
                     }
                 });
                 let mut cur = t.reset as usize;
-                if socle::ui::segmented(ui, &p, &mut cur, &[(None, "Jamais"), (None, "Chaque jour"), (None, "Chaque semaine")]) {
+                if socle::ui::segmented(ui, &p, &mut cur, &[(None, tr!("Jamais")), (None, tr!("Chaque jour")), (None, tr!("Chaque semaine"))]) {
                     t.reset = [Reset::Jamais, Reset::Jour, Reset::Semaine][cur];
                     t.period = match t.reset {
                         Reset::Jamais => None,
@@ -2120,16 +2128,16 @@ impl App {
         }
         ui.add_space(6.0);
         // pomodoro
-        ui.label(RichText::new("POMODORO").size(theme::taille::ENTETE).color(p.muted));
+        ui.label(RichText::new(tr!("POMODORO")).size(theme::taille::ENTETE).color(p.muted));
         {
             let running = self.pomo.as_ref().is_some_and(|x| x.task == Some(id));
-            let label = if running { format!("Arrêter  ({})", self.pomo_label().unwrap_or_default()) } else { format!("Démarrer  ({} min)", self.minutes(Phase::Travail)) };
+            let label = if running { tr!("Arrêter  ({t})", t = self.pomo_label().unwrap_or_default()) } else { tr!("Démarrer  ({m} min)", m = self.minutes(Phase::Travail)) };
             if icons::wide(ui, Icon::Clock, &label, "Ctrl+P", ui.available_width(), if running { Some((p.live, p.on_accent)) } else { None }, &p).clicked() {
                 acts.push(Act::Pomo(id));
             }
             let spent = self.data.tasks[ix].spent;
             if spent > 0 {
-                ui.label(RichText::new(format!("Temps passé : {}", fmt_spent(spent))).size(theme::taille::META).color(p.muted));
+                ui.label(RichText::new(tr!("Temps passé : {t}", t = fmt_spent(spent))).size(theme::taille::META).color(p.muted));
             }
             if running {
                 ui.ctx().request_repaint_after(Duration::from_millis(500));
@@ -2142,7 +2150,7 @@ impl App {
             let mut pick = cur;
             egui::ComboBox::from_id_salt("d-liste").selected_text(self.data.list_name(cur).to_string()).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
                 for l in &self.data.lists {
-                    ui.selectable_value(&mut pick, l.id, &l.name);
+                    ui.selectable_value(&mut pick, l.id, self.data.list_label(l));
                 }
             });
             if pick != cur {
@@ -2151,17 +2159,17 @@ impl App {
         }
         ui.add_space(6.0);
         // note
-        ui.label(RichText::new("NOTE").size(theme::taille::ENTETE).color(p.muted));
+        ui.label(RichText::new(tr!("NOTE")).size(theme::taille::ENTETE).color(p.muted));
         {
             let t = &mut self.data.tasks[ix];
-            changed |= ui.add(egui::TextEdit::multiline(&mut t.note).desired_rows(4).desired_width(ui.available_width()).hint_text("Ajouter une note")).changed();
+            changed |= ui.add(egui::TextEdit::multiline(&mut t.note).desired_rows(4).desired_width(ui.available_width()).hint_text(tr!("Ajouter une note"))).changed();
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             let t = &self.data.tasks[ix];
-            ui.label(RichText::new(format!("Créée {}", nlp::describe(t.created.date(), None, today))).size(theme::taille::META).color(p.muted));
+            ui.label(RichText::new(tr!("Créée {d}", d = nlp::describe(t.created.date(), None, today))).size(theme::taille::META).color(p.muted));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if icons::button(ui, Icon::Trash, 28.0, Look { fg: p.del, ..Look::tool(&p) }, "Supprimer (Suppr)").clicked() {
+                if icons::button(ui, Icon::Trash, 28.0, Look { fg: p.del, ..Look::tool(&p) }, tr!("Supprimer (Suppr)")).clicked() {
                     acts.push(Act::Delete(id));
                 }
             });
@@ -2177,7 +2185,7 @@ impl App {
         let mut s = self.data.settings.clone();
         let mut dark_pick: Option<Option<bool>> = None;
         let m = socle::ui::modal(ctx, "reglages", &p, 440.0, 70.0, |ui| {
-            ui.label(RichText::new("Réglages").size(theme::taille::TITRE).color(p.text));
+            ui.label(RichText::new(tr!("Réglages")).size(theme::taille::TITRE).color(p.text));
             ui.add_space(8.0);
             let mut cur = match s.sombre {
                 None => 0,
@@ -2185,51 +2193,58 @@ impl App {
                 Some(true) => 2,
             };
             ui.horizontal(|ui| {
-                ui.label("Thème");
-                if socle::ui::segmented(ui, &p, &mut cur, &[(None, "Système"), (None, "Clair"), (None, "Sombre")]) {
+                ui.label(tr!("Thème"));
+                if socle::ui::segmented(ui, &p, &mut cur, &[(None, tr!("Système")), (None, tr!("Clair")), (None, tr!("Sombre"))]) {
                     dark_pick = Some([None, Some(false), Some(true)][cur]);
                 }
             });
-            ui.add_space(6.0);
-            ui.checkbox(&mut s.sons, "Sons (ding, paliers, fin de pomodoro)");
             ui.horizontal(|ui| {
-                ui.label("Volume");
+                ui.label(tr!(socle::i18n::txt::LANGUE));
+                socle::i18n::setting(ui, &mut s.langue);
+            });
+            ui.add_space(6.0);
+            ui.checkbox(&mut s.sons, tr!("Sons (ding, paliers, fin de pomodoro)"));
+            ui.horizontal(|ui| {
+                ui.label(tr!("Volume"));
                 let mut v = (s.volume * 100.0).round() as i32;
                 if ui.add(egui::Slider::new(&mut v, 0..=100).suffix(" %")).changed() {
                     s.volume = v as f32 / 100.0;
                 }
-                if ui.button("Essayer").clicked() && s.sons {
+                if ui.button(tr!("Essayer")).clicked() && s.sons {
                     sound::play(Sound::Done, s.volume);
                 }
             });
             ui.add_space(6.0);
-            ui.label(RichText::new("POMODORO (MINUTES)").size(theme::taille::ENTETE).color(p.muted));
+            ui.label(RichText::new(tr!("POMODORO (MINUTES)")).size(theme::taille::ENTETE).color(p.muted));
             egui::Grid::new("pomo").num_columns(2).spacing(vec2(12.0, 4.0)).show(ui, |ui| {
-                ui.label("Travail");
+                ui.label(tr!("Travail"));
                 ui.add(egui::DragValue::new(&mut s.pomo_travail).range(1..=240));
                 ui.end_row();
-                ui.label("Pause");
+                ui.label(tr!("Pause"));
                 ui.add(egui::DragValue::new(&mut s.pomo_pause).range(1..=120));
                 ui.end_row();
-                ui.label("Longue pause");
+                ui.label(tr!("Longue pause"));
                 ui.add(egui::DragValue::new(&mut s.pomo_longue).range(1..=120));
                 ui.end_row();
-                ui.label("Longue pause tous les");
-                ui.add(egui::DragValue::new(&mut s.pomo_cycles).range(1..=12).suffix(" cycles"));
+                ui.label(tr!("Longue pause tous les"));
+                ui.add(egui::DragValue::new(&mut s.pomo_cycles).range(1..=12).suffix(format!(" {}", tr!("cycles"))));
                 ui.end_row();
             });
             ui.add_space(6.0);
-            ui.checkbox(&mut s.notifications, "Notifications de rappel (discrètes, sans son)");
-            ui.checkbox(&mut s.suggestions_matin, "Proposer les suggestions de Ma journée chaque matin");
-            ui.checkbox(&mut s.demarrage_windows, "Démarrer avec Windows (dans la zone de notification)");
+            ui.checkbox(&mut s.notifications, tr!("Notifications de rappel (discrètes, sans son)"));
+            ui.checkbox(&mut s.suggestions_matin, tr!("Proposer les suggestions de Ma journée chaque matin"));
+            ui.checkbox(&mut s.demarrage_windows, tr!("Démarrer avec Windows (dans la zone de notification)"));
             ui.add_space(8.0);
-            ui.label(RichText::new(format!("Tâches {} · socle {} · données : {}", env!("CARGO_PKG_VERSION"), socle::VERSION, self.path.display())).size(theme::taille::META).color(p.muted));
+            ui.label(RichText::new(tr!("Tâches {v} · socle {s} · données : {p}", v = env!("CARGO_PKG_VERSION"), s = socle::VERSION, p = self.path.display())).size(theme::taille::META).color(p.muted));
             ui.add_space(4.0);
-            ui.button("Fermer").clicked()
+            ui.button(tr!("Fermer")).clicked()
         });
         if s != self.data.settings {
             if s.demarrage_windows != self.data.settings.demarrage_windows && !socle::testmode::enabled() {
                 tray::autostart(s.demarrage_windows);
+            }
+            if s.langue != self.data.settings.langue {
+                self.detail_for = None;
             }
             self.data.settings = s;
             self.touch();
@@ -2248,14 +2263,14 @@ impl App {
         let k = self.data.tasks.iter().filter(|t| t.list == id).count();
         let mut go = false;
         let m = socle::ui::modal(ctx, "suppr-liste", &p, 380.0, 120.0, |ui| {
-            ui.label(RichText::new(format!("Supprimer la liste « {name} » ?")).size(theme::taille::TITRE).color(p.text));
-            ui.label(RichText::new(format!("{k} tâche(s) seront supprimées définitivement.")).color(p.muted));
+            ui.label(RichText::new(tr!("Supprimer la liste « {l} » ?", l = name)).size(theme::taille::TITRE).color(p.text));
+            ui.label(RichText::new(tr!("{n} tâche sera supprimée définitivement.|{n} tâches seront supprimées définitivement.", n = k)).color(p.muted));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Supprimer").color(p.del)).clicked() {
+                if ui.button(RichText::new(tr!("Supprimer")).color(p.del)).clicked() {
                     go = true;
                 }
-                ui.button("Annuler").clicked()
+                ui.button(tr!("Annuler")).clicked()
             })
             .inner
         });
@@ -2277,9 +2292,12 @@ fn no_blink(ctx: &egui::Context) {
     ctx.all_styles_mut(|s| s.visuals.text_cursor.blink = false);
 }
 
-/// « mercredi 25 novembre »
+/// « mercredi 25 novembre » / "Wednesday, November 25"
 fn long_date(d: NaiveDate) -> String {
     use chrono::Datelike;
+    if nlp::english() {
+        return d.format("%A, %B %-d").to_string();
+    }
     const J: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
     const M: [&str; 12] = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
     format!("{} {} {}", J[d.weekday().num_days_from_monday() as usize], d.day(), M[d.month0() as usize])
@@ -2295,7 +2313,7 @@ fn k_mods_plain(m: Modifiers) -> bool {
 
 pub fn fmt_spent(secs: u64) -> String {
     let m = secs / 60;
-    if m >= 60 { format!("{} h {:02}", m / 60, m % 60) } else { format!("{m} min") }
+    if m >= 60 { tr!("{h} h {m}", h = m / 60, m = format!("{:02}", m % 60)) } else { tr!("{n} min", n = m) }
 }
 
 /// Pénombre à côté des autres apps (`<Dev>\penombre\dist\Penombre.exe`), ou `TACHES_PENOMBRE`.
@@ -2450,6 +2468,18 @@ mod tests {
         (a.shown, a.sel) = (vec![y, x], Some(x));
         a.nudge(true);
         assert_eq!(a.data.get(x).unwrap().list, list);
+    }
+
+    #[test]
+    fn anglais_complet() {
+        let en = include_str!("../lang/en.txt");
+        socle::i18n::check(en).unwrap();
+        let manque = socle::i18n::missing(std::path::Path::new("src"), en);
+        assert!(manque.is_empty(), "textes sans anglais : {manque:#?}");
+        // textes passés à `tr!` par une variable : invisibles pour `missing`
+        for k in LIST_ICONS.iter().map(|i| i.0).chain(["Espace (onglet)", "Échap Échap"]) {
+            assert!(en.lines().any(|l| l.split_once(" = ").is_some_and(|x| x.0 == k)), "{k}");
+        }
     }
 
     /// Une image complète de l'interface, sans fenêtre : pas de panique, rendu rapide.

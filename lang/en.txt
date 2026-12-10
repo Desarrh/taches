@@ -1,0 +1,236 @@
+# Anglais de Tâches. Une ligne par texte : « français = English ». Anglais américain,
+# écrit à la main (checklist : MIGRATION.md du socle, §10).
+@nom = English
+
+# --- Nom de l'app et vues ---
+Tâches = Tasks
+Tâche = Task
+Ma journée = My Day
+Important = Important
+Planifié = Planned
+Recherche = Search
+Pomodoro = Pomodoro
+Listes = Lists
+Journée = Day
+
+# --- Palette Ctrl+K et aide F1 ---
+Nouvelle tâche = New task
+Cocher / décocher (compteur : +1) = Check or uncheck (counter: +1)
+Compteur : -1 = Counter: -1
+Ajouter à / retirer de Ma journée = Add to or remove from My Day
+Échéance… = Due date…
+Modifier le titre = Edit title
+Supprimer la tâche = Delete task
+Annuler (coche, suppression, palier) = Undo (check, delete, counter)
+Monter la tâche = Move task up
+Descendre la tâche = Move task down
+Tâche précédente / suivante = Previous or next task
+Arrêter le pomodoro = Stop pomodoro
+Démarrer un pomodoro = Start a pomodoro
+Onglet Pomodoro = Pomodoro tab
+Pomodoro : démarrer / pause = Pomodoro: start or pause
+Pomodoro : passer la phase = Pomodoro: skip phase
+Pomodoro : réinitialiser = Pomodoro: reset
+Dodo : fin de journée (Pénombre en Nuit) = Bedtime: end the day (Pénombre to Night)
+Listes perso = Your lists
+Rechercher = Search
+Suggestions pour Ma journée = Suggestions for My Day
+Ajouter la suggestion n° = Add suggestion by number
+Masquer les tâches terminées = Hide completed tasks
+Afficher les tâches terminées = Show completed tasks
+Nouvelle liste = New list
+Renommer la liste = Rename list
+Supprimer la liste = Delete list
+Thème clair / sombre = Switch light/dark theme
+Couper les sons = Turn sounds off
+Activer les sons = Turn sounds on
+Palette de commandes = Command palette
+Aide (raccourcis) = Help (keyboard shortcuts)
+Fermer la fenêtre (reste dans la zone de notification) = Close window (keeps running in the notification area)
+Quitter Tâches = Quit Tasks
+Aller à {l} = Go to {l}
+Déplacer vers {l} = Move to {l}
+Espace (onglet) = Space (on the tab)
+Échap Échap = Esc Esc
+
+# --- Barre latérale, en-tête, barre d'état ---
+Ctrl+K commandes · F1 aide = Ctrl+K commands · F1 help
+Rechercher (Ctrl+F) = Search (Ctrl+F)
+Réglages (Ctrl+,) = Settings (Ctrl+,)
+Sons = Sounds
+Aide (F1) = Help (F1)
+Suggestions (Ctrl+J) = Suggestions (Ctrl+J)
+Tâches terminées (Ctrl+H) = Completed tasks (Ctrl+H)
+session libre = free session
+
+# --- Menus contextuels ---
+Renommer   F2 = Rename   F2
+Icône = Icon
+Monter = Move up
+Descendre = Move down
+Supprimer la liste… = Delete list…
+Retirer de Ma journée   Ctrl+D = Remove from My Day   Ctrl+D
+Ajouter à Ma journée   Ctrl+D = Add to My Day   Ctrl+D
+Retirer l'importance   Ctrl+I = Remove importance   Ctrl+I
+Important   Ctrl+I = Mark as important   Ctrl+I
+Déplacer vers = Move to
+Supprimer   Suppr = Delete   Del
+
+# --- Noms des icônes de liste (info-bulles) ---
+liste = List
+maison = Home
+etoile = Star
+dossier = Folder
+eclair = Lightning
+jeu = Game
+code = Code
+fichier = File
+epingle = Pin
+graphe = Chart
+bouclier = Shield
+soleil = Sun
+lune = Moon
+horloge = Clock
+musique = Music
+video = Video
+image = Picture
+terminal = Terminal
+cpu = Processor
+archive = Archive
+
+# --- Liste des tâches ---
+Concentre-toi sur ta journée. Ajoute une tâche, ou ouvre les suggestions (Ctrl+J). = Focus on your day. Add a task, or open suggestions (Ctrl+J).
+Tape pour chercher dans les titres, notes et étapes. = Type to search titles, notes, and steps.
+Aucun résultat. = No results.
+Rien ici pour l'instant. = Nothing here yet.
+{a}  Terminées ({k}) = {a}  Completed ({k})
+Sans date = No date
+En retard = Overdue
+Aujourd'hui = Today
+Demain = Tomorrow
+Cette semaine = This week
+Plus tard = Later
+Ajouter une tâche   (ex. : beurre demain 18h #courses !) = Add a task   (e.g., buy milk tomorrow 6pm #groceries !)
+beurre demain 18h #courses ! = buy milk tomorrow 6pm #groceries !
+Échéance : {d} = Due: {d}
+Rappel : {d} = Reminder: {d}
+Liste : {l} = List: {l}
+Liste : {l} (nouvelle) = List: {l} (new)
+À faire {n} fois|À faire {n} fois = Do it {n} time|Do it {n} times
+« {t} » = “{t}”
+Échéance {d} = Due {d}
+Rappel {d} = Reminder {d}
+· chaque jour = · daily
+· chaque semaine = · weekly
+Étape {i}/{total} : {t} = Step {i}/{total}: {t}
+{k}/{n} étape|{k}/{n} étapes = {k}/{n} step|{k}/{n} steps
+Note = Note
+Décocher = Mark as not completed
+Terminer = Complete
+Important (Ctrl+I) = Important (Ctrl+I)
+Annuler {s} = Undo {s}
+
+# --- Détail d'une tâche ---
+Fermer (Échap) = Close (Esc)
+Étapes {k}/{total} = Steps {k}/{total}
+Supprimer l'étape = Delete step
++ {n} étape à débloquer — voir|+ {n} étapes à débloquer — voir = + {n} locked step — show|+ {n} locked steps — show
+Masquer les étapes suivantes = Hide upcoming steps
+Ajouter une étape = Add a step
+Étapes débloquées une à une = Unlock steps one at a time
+Seule l'étape suivante est visible ; la dernière termine la tâche = Only the next step is shown; finishing the last one completes the task
+Dans Ma journée (retirer) = Added to My Day (remove)
+Ajouter à Ma journée = Add to My Day
+ÉCHÉANCE = DUE DATE
+demain, lundi, le 12, 3 déc… = tomorrow, Monday, the 12th, Dec 3…
+pas compris = not recognized
+Semaine pro. = Next week
+Aucune = None
+RAPPEL = REMINDER
+18h, demain 9h, dans 2 h… = 6pm, tomorrow 9am, in 2 hours…
+Dans 1 h = In 1 hour
+Ce soir = Tonight
+Demain 9h = Tomorrow 9 AM
+Aucun = Off
+COMPTEUR (HABITUDE) = COUNTER (HABIT)
+À faire = Do it
+fois = times
+fois (0 : sans compteur) = times (0 = no counter)
+Zéro = Reset
+Jamais = Never reset
+Chaque jour = Daily
+Chaque semaine = Weekly
+POMODORO = POMODORO
+Arrêter  ({t}) = Stop  ({t})
+Démarrer  ({m} min) = Start  ({m} min)
+Temps passé : {t} = Time spent: {t}
+NOTE = NOTE
+Ajouter une note = Add a note
+Créée {d} = Created {d}
+Supprimer (Suppr) = Delete (Del)
+
+# --- Onglet Pomodoro ---
+Travail = Focus
+Pause = Break
+Longue pause = Long break
+{t} (en pause) = {t} (paused)
+en pause = paused
+Démarrer = Start
+Reprendre = Resume
+Passer = Skip
+Phase suivante (le travail fait est compté) = Go to the next phase (time worked still counts)
+Réinitialiser = Reset
+Arrête et revient au début (le travail fait est compté) = Stop and start over (time worked still counts)
+Session libre = Free session
+Sessions libres : {t} = Free sessions: {t}
+Sur « {t} » : {d} = On “{t}”: {d}
+{h} h {m} = {h} h {m} min
+{n} min = {n} min
+
+# --- Suggestions ---
+Suggestions = Suggestions
+Touche 1 à 9 pour ajouter à Ma journée = Press 1–9 to add to My Day
+Rien à suggérer : tout est à jour. = No suggestions. You're all caught up.
+À échéance aujourd'hui = Due today
+Ajoutées récemment = Recently added
+Oubliées depuis longtemps = Untouched for a while
+{l} · échéance {d} = {l} · due {d}
+
+# --- Réglages ---
+Thème = Theme
+Système = System
+Clair = Light
+Sombre = Dark
+Sons (ding, paliers, fin de pomodoro) = Sounds (completion, counters, end of pomodoro)
+Volume = Volume
+Essayer = Test
+POMODORO (MINUTES) = POMODORO (MINUTES)
+Longue pause tous les = Long break every
+cycles = rounds
+Notifications de rappel (discrètes, sans son) = Reminder notifications (silent)
+Proposer les suggestions de Ma journée chaque matin = Show My Day suggestions every morning
+Démarrer avec Windows (dans la zone de notification) = Start with Windows (in the notification area)
+Tâches {v} · socle {s} · données : {p} = Tasks {v} · socle {s} · data: {p}
+
+# --- Suppression d'une liste ---
+Supprimer la liste « {l} » ? = Delete the list “{l}”?
+{n} tâche sera supprimée définitivement.|{n} tâches seront supprimées définitivement. = {n} task will be permanently deleted.|{n} tasks will be permanently deleted.
+Supprimer = Delete
+Annuler = Cancel
+
+# --- Messages ---
+Enregistrement impossible : {e} = Couldn't save your tasks: {e}
+Rappel = Reminder
+Bonne nuit : Pénombre passe en Nuit = Good night. Pénombre is switching to Night
+Pomodoro arrêté = Pomodoro stopped
+Pomodoro : {m} min, {sur} = Pomodoro: {m} min, {sur}
+Ajoutée : {t} = Added: {t}
+« {t} » supprimée — Ctrl+Z pour annuler = Deleted “{t}” — Ctrl+Z to undo
+Déplacée vers {l} = Moved to {l}
+« {t} » restaurée = Restored “{t}”
+Ajoutée à Ma journée = Added to My Day
+
+# --- Zone de notification ---
+Ouvrir Tâches = Open Tasks
+Pomodoro : démarrer / arrêter = Start or stop pomodoro
+Dodo : fin de journée = Bedtime: end the day

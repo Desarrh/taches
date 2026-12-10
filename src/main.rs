@@ -164,7 +164,7 @@ impl ApplicationHandler<UserEvent> for Runner {
         }
         let test = socle::testmode::enabled();
         let attrs = Window::default_attributes()
-            .with_title("Tâches")
+            .with_title(socle::tr!("Tâches"))
             .with_inner_size(LogicalSize::new(1080.0, 700.0))
             .with_min_inner_size(LogicalSize::new(560.0, 360.0))
             .with_window_icon(window_icon())
@@ -180,7 +180,7 @@ impl ApplicationHandler<UserEvent> for Runner {
         let renderer = EguiSoftwareRender::new(ColorFieldOrder::Bgra);
         let mut a = app::App::new(&self.ctx, data_path());
         tray::DODO.store(a.penombre.is_some(), std::sync::atomic::Ordering::Relaxed);
-        if let Some(msg) = socle::crash::pending("Taches") {
+        if let Some(msg) = socle::crash::pending_toast("Taches", socle::tr!("Tâches")) {
             a.toasts.error(msg);
         }
         if !test {
@@ -306,6 +306,8 @@ fn main() {
     if test {
         sound::MUTE.store(true, std::sync::atomic::Ordering::Relaxed); // règle n° 0 : aucun son
     }
+    // avant les commandes : la langue décide aussi des mots compris à la saisie
+    socle::i18n::init(&[("en", include_str!("../lang/en.txt"))], &cli::load(&data_path()).settings.langue);
     // commandes sans fenêtre (Lanceur) : jamais d'interface ici
     if let Some(code) = cli::run(&args, &data_path()) {
         std::process::exit(code);

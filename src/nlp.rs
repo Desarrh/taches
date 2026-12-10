@@ -1,4 +1,5 @@
 //! Saisie naturelle en français : "beurre demain 18h #courses !" -> titre, échéance, rappel, liste.
+//! Interface en anglais : "milk tomorrow 6pm" est compris en plus (le français reste valable).
 //! Pas de regex : on découpe en mots, on essaie de reconnaître des groupes de mots à chaque position.
 use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use std::ops::Range;
@@ -126,7 +127,8 @@ fn day_only(d: u32, today: NaiveDate) -> Option<NaiveDate> {
 }
 
 // Dates numériques ("12/03", "12/03/2027") ou "12 mars [2027]" ; `solo` autorise le jour seul (après « le »).
-fn date_core(t: &[Tok], i: usize, today: NaiveDate, solo: bool) -> Option<(usize, NaiveDate)> {
+// En anglais (`en`), les dates chiffrées se lisent mois/jour.
+fn date_core(t: &[Tok], i: usize, today: NaiveDate, solo: bool, en: bool) -> Option<(usize, NaiveDate)> {
     let w = t.get(i)?.n.as_str();
     if w.contains('/') {
         let p: Vec<&str> = w.split('/').collect();
@@ -139,7 +141,8 @@ fn date_core(t: &[Tok], i: usize, today: NaiveDate, solo: bool) -> Option<(usize
             Some(y) if y.len() == 4 => Some(num(y, 4)? as i32),
             _ => return None,
         };
-        return resolve(num(p[0], 2)?, num(p[1], 2)?, y, today).map(|d| (1, d));
+        let (d, m) = if en { (p[1], p[0]) } else { (p[0], p[1]) };
+        return resolve(num(d, 2)?, num(m, 2)?, y, today).map(|d| (1, d));
     }
     let d = num(w, 2)?;
     if let Some(m) = t.get(i + 1).and_then(|x| month(&x.n)) {
@@ -153,8 +156,107 @@ fn date_core(t: &[Tok], i: usize, today: NaiveDate, solo: bool) -> Option<(usize
     if solo { day_only(d, today).map(|x| (1, x)) } else { None }
 }
 
+pub fn english() -> bool {
+    socle::i18n::current() == "en"
+}
+
+fn month_en(w: &str) -> Option<u32> {
+    const M: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+    let w = if w == "sept" { "sep" } else { w };
+    M.iter().position(|m| *m == w || (w.len() == 3 && m.starts_with(w))).map(|i| i as u32 + 1)
+}
+
+// "3", "3rd" ; le booléen dit si le suffixe ordinal était là.
+fn day_en(w: &str) -> Option<(u32, bool)> {
+    let bare = ["st", "nd", "rd", "th"].iter().find_map(|s| w.strip_suffix(s));
+    num(bare.unwrap_or(w), 2).map(|d| (d, bare.is_some()))
+}
+
+// "6pm", "6:30pm", ou "6" / "6:30" suivi de "pm" : (nombre de mots, heure).
+fn time_en(t: &[Tok], i: usize) -> Option<(usize, NaiveTime)> {
+    let w = t.get(i)?.n.as_str();
+    let half = |s: &str| match s {
+        "am" => Some(0),
+        "pm" => Some(12),
+        _ => None,
+    };
+    let (clock, pm, used) = match w.len().checked_sub(2).and_then(|k| Some((w.get(..k)?, half(w.get(k..)?)?))) {
+        Some((c, pm)) => (c, pm, 1),
+        None => (w, half(&t.get(i + 1)?.n)?, 2),
+    };
+    let (h, m) = match clock.split_once(':') {
+        Some((h, m)) if m.len() == 2 => (num(h, 2)?, num(m, 2)?),
+        Some(_) => return None,
+        None => (num(clock, 2)?, 0),
+    };
+    if !(1..=12).contains(&h) {
+        return None;
+    }
+    NaiveTime::from_hms_opt(h % 12 + pm, m, 0).map(|x| (used, x))
+}
+
+// Mots anglais, essayés avant les français.
+fn step_en(t: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Hit)> {
+    let w = t.get(i)?.n.as_str();
+    let nx = |k: usize| t.get(i + k).map(|x| x.n.as_str());
+    let add = |n: u64| today.checked_add_days(Days::new(n));
+    let date = |n: usize, d: Option<NaiveDate>| d.map(|d| (n, Hit::Date(d)));
+    let at = |n: usize, h: u32, forced: bool| NaiveTime::from_hms_opt(h, 0, 0).map(|x| (n, Hit::Time(x, forced)));
+    if let Some((n, h)) = time_en(t, i) {
+        return Some((n, Hit::Time(h, false)));
+    }
+    match (w, nx(1)) {
+        ("at", _) => return time_en(t, i + 1).or_else(|| nx(1).and_then(hm).map(|h| (1, h))).map(|(n, h)| (n + 1, Hit::Time(h, false))),
+        ("noon", _) => return at(1, 12, false),
+        ("morning", _) => return at(1, 9, false),
+        ("evening", _) => return at(1, 19, false),
+        ("tonight", _) => return at(1, 19, true),
+        ("this", Some("morning")) => return at(2, 9, false),
+        ("this", Some("evening")) => return at(2, 19, true),
+        ("today", _) => return date(1, Some(today)),
+        ("tomorrow", _) => return date(1, add(1)),
+        (n, Some("times")) if cnt(n).is_some() => return cnt(n).map(|n| (2, Hit::Count(n))),
+        _ => {}
+    }
+    let days = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+    let cur = today.weekday().num_days_from_monday() as u64;
+    // prochaine occurrence strictement après aujourd'hui
+    let weekday = |s: &str| days.iter().position(|d| *d == s).map(|k| (k as u64 + 6 - cur) % 7 + 1);
+    if let Some(delta) = weekday(w) {
+        return date(1, add(delta));
+    }
+    match w {
+        "next" => {
+            let next = nx(1)?;
+            date(2, if next == "week" { add(7 - cur) } else { add(weekday(next)?) })
+        }
+        "on" => match step_en(t, i + 1, today) {
+            Some((n, hit @ Hit::Date(_))) => Some((n + 1, hit)),
+            _ => None,
+        },
+        "the" => {
+            let (d, ordinal) = day_en(nx(1)?)?;
+            if ordinal { date(2, day_only(d, today)) } else { None }
+        }
+        // "dec 3", "3 dec", avec l'année en option
+        _ => {
+            let (m, d) = match (month_en(w), nx(1).and_then(day_en)) {
+                (Some(m), Some((d, _))) => (m, d),
+                _ => (nx(1).and_then(month_en)?, day_en(w)?.0),
+            };
+            let y = nx(2).filter(|y| y.len() == 4).and_then(|y| num(y, 4)).filter(|y| (2000..3000).contains(y));
+            date(2 + y.is_some() as usize, resolve(d, m, y.map(|y| y as i32), today))
+        }
+    }
+}
+
 // Essaie de reconnaître un groupe de mots à la position i : (nombre de mots, effet).
-fn step(t: &[Tok], i: usize, now: NaiveDateTime) -> Option<(usize, Hit)> {
+fn step(t: &[Tok], i: usize, now: NaiveDateTime, en: bool) -> Option<(usize, Hit)> {
+    if en {
+        if let Some(hit) = step_en(t, i, now.date()) {
+            return Some(hit);
+        }
+    }
     let today = now.date();
     let w = t[i].n.as_str();
     let nx = |k: usize| t.get(i + k).map(|x| x.n.as_str());
@@ -208,8 +310,8 @@ fn step(t: &[Tok], i: usize, now: NaiveDateTime) -> Option<(usize, Hit)> {
         "demain" => date(1, add(1)),
         "apres-demain" => date(1, add(2)),
         "semaine" if nx(1) == Some("prochaine") => date(2, add(7 - cur)),
-        "le" => date_core(t, i + 1, today, true).map(|(n, d)| (n + 1, Hit::Date(d))),
-        "dans" => {
+        "le" => date_core(t, i + 1, today, true, en).map(|(n, d)| (n + 1, Hit::Date(d))),
+        w if w == "dans" || (en && w == "in") => {
             let a = nx(1)?;
             let p = a.find(|c: char| !c.is_ascii_digit()).unwrap_or(a.len());
             let n = num(&a[..p], 4)?;
@@ -219,20 +321,24 @@ fn step(t: &[Tok], i: usize, now: NaiveDateTime) -> Option<(usize, Hit)> {
                 Some(Hit::Rel(r.date().and_time(NaiveTime::from_hms_opt(r.hour(), r.minute(), 0)?)))
             };
             let hit = match unit {
-                "jour" | "jours" | "j" => add(n as u64).map(Hit::Date),
-                "semaine" | "semaines" | "sem" => add(n as u64 * 7).map(Hit::Date),
-                "mois" => today.checked_add_months(Months::new(n)).map(Hit::Date),
-                "heure" | "heures" | "h" => rel(chrono::Duration::hours(n as i64)),
-                "minute" | "minutes" | "min" => rel(chrono::Duration::minutes(n as i64)),
+                "jour" | "jours" | "j" | "day" | "days" => add(n as u64).map(Hit::Date),
+                "semaine" | "semaines" | "sem" | "week" | "weeks" => add(n as u64 * 7).map(Hit::Date),
+                "mois" | "month" | "months" => today.checked_add_months(Months::new(n)).map(Hit::Date),
+                "heure" | "heures" | "h" | "hour" | "hours" | "hr" | "hrs" => rel(chrono::Duration::hours(n as i64)),
+                "minute" | "minutes" | "min" | "mins" => rel(chrono::Duration::minutes(n as i64)),
                 _ => None,
             };
             hit.map(|h| (used, h))
         }
-        _ => date_core(t, i, today, false).map(|(n, d)| (n, Hit::Date(d))),
+        _ => date_core(t, i, today, false, en).map(|(n, d)| (n, Hit::Date(d))),
     }
 }
 
 pub fn parse(input: &str, now: NaiveDateTime) -> Parsed {
+    parse_in(input, now, english())
+}
+
+fn parse_in(input: &str, now: NaiveDateTime, en: bool) -> Parsed {
     let t: Vec<Tok> = input
         .split_whitespace()
         .map(|o| Tok { o, s: o.as_ptr() as usize - input.as_ptr() as usize, n: norm(o) })
@@ -242,7 +348,7 @@ pub fn parse(input: &str, now: NaiveDateTime) -> Parsed {
     let mut skip = vec![false; t.len()];
     let mut i = 0;
     while i < t.len() {
-        let Some((n, hit)) = step(&t, i, now) else {
+        let Some((n, hit)) = step(&t, i, now, en) else {
             i += 1;
             continue;
         };
@@ -306,6 +412,9 @@ pub fn parse_when(input: &str, now: NaiveDateTime) -> Option<(NaiveDate, Option<
 
 /// "aujourd'hui", "demain", "hier", "lun. 30 nov.", "12 mars 2027", suivi de " 18:00" si heure.
 pub fn describe(d: NaiveDate, t: Option<NaiveTime>, today: NaiveDate) -> String {
+    if english() {
+        return describe_en(d, t, today);
+    }
     const JOURS: [&str; 7] = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."];
     const MOIS: [&str; 12] = [
         "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc.",
@@ -320,6 +429,21 @@ pub fn describe(d: NaiveDate, t: Option<NaiveTime>, today: NaiveDate) -> String 
     };
     if let Some(t) = t {
         s += &t.format(" %H:%M").to_string();
+    }
+    s
+}
+
+/// "today", "Mon, Nov 30", "Mar 12, 2027", suivi de ", 6:00 PM" si heure.
+fn describe_en(d: NaiveDate, t: Option<NaiveTime>, today: NaiveDate) -> String {
+    let mut s = match (d - today).num_days() {
+        0 => "today".to_string(),
+        1 => "tomorrow".to_string(),
+        -1 => "yesterday".to_string(),
+        _ if d.year() != today.year() => d.format("%b %-d, %Y").to_string(),
+        _ => d.format("%a, %b %-d").to_string(),
+    };
+    if let Some(t) = t {
+        s += &t.format(", %-I:%M %p").to_string();
     }
     s
 }
@@ -547,6 +671,47 @@ mod tests {
         assert_eq!(describe(da(2027, 3, 12), None, today), "12 mars 2027");
         assert_eq!(describe(da(2026, 11, 26), NaiveTime::from_hms_opt(18, 0, 0), today), "demain 18:00");
         assert_eq!(describe(today, NaiveTime::from_hms_opt(9, 5, 0), today), "aujourd'hui 09:05");
+    }
+
+    #[test]
+    fn saisie_anglaise() {
+        let p = |s: &str| parse_in(s, now(), true);
+        let r = p("buy milk tomorrow 6pm #groceries !");
+        assert_eq!((r.title.as_str(), r.remind, r.list.as_deref(), r.important), ("buy milk", Some(dt(2026, 11, 26, 18, 0)), Some("groceries"), true));
+        for (s, d) in [
+            ("x monday", da(2026, 11, 30)),
+            ("x on Wednesday", da(2026, 12, 2)),
+            ("x next friday", da(2026, 11, 27)),
+            ("x next week", da(2026, 11, 30)),
+            ("x in 3 days", da(2026, 11, 28)),
+            ("x in 2 weeks", da(2026, 12, 9)),
+            ("x Dec 3", da(2026, 12, 3)),
+            ("x 3rd December", da(2026, 12, 3)),
+            ("x on March 12 2028", da(2028, 3, 12)),
+            ("x on the 12th", da(2026, 12, 12)),
+            ("x 12/03", da(2026, 12, 3)),
+        ] {
+            assert_eq!((p(s).title.as_str(), p(s).due), ("x", Some(d)), "{s}");
+        }
+        for (s, h, m) in [("x tonight", 19, 0), ("x at 6:30 PM", 18, 30), ("x 12pm", 12, 0), ("x at 18:00", 18, 0), ("x in 2 hours", 12, 0)] {
+            assert_eq!((p(s).title.as_str(), p(s).remind), ("x", Some(dt(2026, 11, 25, h, m))), "{s}");
+        }
+        assert_eq!(p("push-ups 20 times").target, Some(20));
+        // le français reste compris, et les mots courants ne sont pas avalés
+        assert_eq!(p("x demain").due, Some(da(2026, 11, 26)));
+        for s in ["sit on the chair", "meet at the office", "the next step", "I may go", "13pm", "am I late", "日本pm", "in the box"] {
+            assert_eq!(p(s).title, s);
+        }
+        // et en français, l'anglais n'est pas interprété
+        assert_eq!(parse_in("x tomorrow", now(), false).due, None);
+    }
+
+    #[test]
+    fn describe_anglais() {
+        let today = da(2026, 11, 25);
+        assert_eq!(describe_en(da(2026, 11, 26), NaiveTime::from_hms_opt(18, 0, 0), today), "tomorrow, 6:00 PM");
+        assert_eq!(describe_en(da(2026, 11, 30), None, today), "Mon, Nov 30");
+        assert_eq!(describe_en(da(2027, 3, 12), None, today), "Mar 12, 2027");
     }
 
     #[test]

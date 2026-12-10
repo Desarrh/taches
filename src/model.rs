@@ -3,6 +3,7 @@
 use crate::sound::Sound;
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Serialize};
+use socle::tr;
 
 /// Liste par défaut « Tâches » : jamais supprimée.
 pub const DEFAULT_LIST: u64 = 1;
@@ -80,11 +81,13 @@ pub struct Settings {
     pub notifications: bool,
     pub demarrage_windows: bool,
     pub suggestions_matin: bool,
+    /// "fr", "en", ou "" pour suivre Windows
+    pub langue: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { sombre: None, sons: true, volume: 0.6, pomo_travail: 25, pomo_pause: 5, pomo_longue: 15, pomo_cycles: 4, notifications: true, demarrage_windows: true, suggestions_matin: true }
+        Settings { sombre: None, sons: true, volume: 0.6, pomo_travail: 25, pomo_pause: 5, pomo_longue: 15, pomo_cycles: 4, notifications: true, demarrage_windows: true, suggestions_matin: true, langue: String::new() }
     }
 }
 
@@ -120,10 +123,10 @@ pub enum Why {
 impl Why {
     pub fn label(self) -> &'static str {
         match self {
-            Why::EnRetard => "En retard",
-            Why::Aujourdhui => "À échéance aujourd'hui",
-            Why::Recente => "Ajoutées récemment",
-            Why::Oubliee => "Oubliées depuis longtemps",
+            Why::EnRetard => tr!("En retard"),
+            Why::Aujourdhui => tr!("À échéance aujourd'hui"),
+            Why::Recente => tr!("Ajoutées récemment"),
+            Why::Oubliee => tr!("Oubliées depuis longtemps"),
         }
     }
 }
@@ -163,7 +166,17 @@ impl Data {
         self.lists.iter().find(|l| l.id == id)
     }
     pub fn list_name(&self, id: u64) -> &str {
-        self.list(id).map_or("Tâches", |l| l.name.as_str())
+        self.list(id).map_or(tr!("Tâches"), |l| self.list_label(l))
+    }
+    /// Nom affiché : la liste par défaut suit la langue (elle ne peut pas être renommée).
+    pub fn list_label<'a>(&self, l: &'a List) -> &'a str {
+        if l.id == DEFAULT_LIST && l.name == "Tâches" { tr!("Tâches") } else { &l.name }
+    }
+    /// Liste par nom, enregistré ou affiché, sans accents ni casse.
+    pub fn find_list(&self, name: &str) -> Option<u64> {
+        let f = socle::fuzzy::fold(name);
+        let is = |n: &str| socle::fuzzy::fold(n) == f;
+        self.lists.iter().find(|l| is(&l.name) || is(self.list_label(l))).map(|l| l.id)
     }
     fn fresh_id(&mut self) -> u64 {
         let id = self.next_id.max(2);
@@ -179,11 +192,7 @@ impl Data {
 
     /// Liste par nom (insensible aux accents et à la casse), créée au besoin.
     pub fn list_by_name(&mut self, name: &str) -> u64 {
-        let f = socle::fuzzy::fold(name);
-        if let Some(l) = self.lists.iter().find(|l| socle::fuzzy::fold(&l.name) == f) {
-            return l.id;
-        }
-        self.add_list(name)
+        self.find_list(name).unwrap_or_else(|| self.add_list(name))
     }
 
     /// Supprime une liste et ses tâches (jamais la liste par défaut).
