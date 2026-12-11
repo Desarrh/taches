@@ -363,7 +363,7 @@ impl App {
             ui.painter().rect_filled(bloc, cr(0.0), p.hover_bg);
         }
         trait_h(ui, rail.left(), rail.right(), py - 14.0, ligne);
-        let v = self.vue_pomo(false);
+        let v = self.vue_pomo(false, false);
         let actif = self.pomo.is_some();
         let tete = if actif { format!("{} · {}", tr!("Pomodoro"), v.phase.split(" · ").next().unwrap_or_default()) } else { tr!("Pomodoro").to_string() };
         texte_max(ui, pos2(x0, py), Align2::LEFT_CENTER, &tete.to_uppercase(), fb(11.0), p.muted, x1 - x0);
@@ -809,7 +809,7 @@ impl App {
         let mx1 = main.right() - 24.0;
         let titre = texte(ui, pos2(mx0, main.top() + 40.0), Align2::LEFT_CENTER, tr!("Pomodoro"), fd(30.0), p.text);
         texte(ui, pos2(titre.right() + 18.0, main.top() + 46.0), Align2::LEFT_CENTER, &tr!("Sessions libres : {t}", t = fmt_spent(self.data.free_spent)), f(13.0), p.muted);
-        let v = self.vue_pomo(false);
+        let v = self.vue_pomo(false, false);
         let o = pos2(mx0 - 20.0, main.top() + 72.0);
         let rects = widget::peindre(ui.painter(), o, &v, None, false, false);
         for (i, r) in rects.iter().enumerate() {

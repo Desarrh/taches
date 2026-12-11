@@ -201,6 +201,10 @@ impl App {
                 data.settings.apparence = hab.apparence.clone();
             }
         }
+        // 0.4.1 : Ctrl+Alt+G est le mode jeu du Centre ; l'ancien défaut passe à Ctrl+Alt+W (une fois)
+        if data.settings.widget_touche_main == "Ctrl+Alt+G" {
+            data.settings.widget_touche_main = "Ctrl+Alt+W".into();
+        }
         let pal = *hab.palette();
         no_blink(ctx);
         let today = now().date();
@@ -379,7 +383,8 @@ impl App {
     /// Envoie au widget ce qu'il doit montrer, seulement quand ça change (au plus une fois par
     /// seconde quand le minuteur tourne). Le thread du widget ne démarre qu'au premier pomodoro.
     fn widget_tick(&mut self) {
-        let montrer = self.data.settings.widget && self.pomo.is_some();
+        // superposition constante : pomodoro en cours, sinon la tâche choisie ou la prochaine de Ma journée
+        let montrer = self.data.settings.widget && (self.pomo.is_some() || self.tache_widget().is_some());
         if !widget::actif() {
             // règle n° 0 : en essai, seulement si on le demande (et alors hors de l'écran)
             let test = socle::testmode::enabled();
@@ -395,7 +400,7 @@ impl App {
             widget::config(c.clone());
             self.widget_config_envoyee = c;
         }
-        let v = self.vue_pomo(montrer);
+        let v = self.vue_pomo(montrer, true);
         if self.widget_envoye.as_ref() != Some(&v) {
             widget::maj(v.clone());
             self.widget_envoye = Some(v);
@@ -403,12 +408,21 @@ impl App {
     }
 
     /// Le bloc « Maintenant » : widget flottant et onglet Pomodoro.
-    fn vue_pomo(&self, montrer: bool) -> widget::Vue {
+    /// Hors pomodoro : la tâche attachée au minuteur, sinon la prochaine de Ma journée.
+    fn tache_widget(&self) -> Option<u64> {
+        if let Some(id) = self.pomo_task.filter(|id| self.data.get(*id).is_some_and(|t| !t.is_done())) {
+            return Some(id);
+        }
+        self.data.tasks.iter().filter(|t| t.in_my_day(self.today) && !t.is_done()).min_by_key(|t| (dessin::rang(self.planned_group(t)), -t.order)).map(|t| t.id)
+    }
+
+    /// `prochaine` : hors pomodoro, montrer la prochaine tâche de Ma journée (widget).
+    fn vue_pomo(&self, montrer: bool, prochaine: bool) -> widget::Vue {
         let s = &self.data.settings;
         let every = s.pomo_cycles.max(1);
         let (phase, left, len, cycles, running, active, task) = match &self.pomo {
             Some(x) => (x.phase, x.left(), x.len, x.cycles, x.running(), true, x.task),
-            None => (Phase::Travail, self.phase_len(Phase::Travail), self.phase_len(Phase::Travail), 0, false, false, self.pomo_task),
+            None => (Phase::Travail, self.phase_len(Phase::Travail), self.phase_len(Phase::Travail), 0, false, false, if prochaine { self.tache_widget() } else { self.pomo_task }),
         };
         let rank = if phase == Phase::Travail { cycles % every + 1 } else { (cycles.max(1) - 1) % every + 1 };
         let secs = left.as_secs() + u64::from(running && left.subsec_millis() > 0);
@@ -441,7 +455,12 @@ impl App {
             montrer,
             pal,
             fond: s.widget_fond.clamp(0.0, 1.0),
-            etiquette: if t.is_some() { tr!("MAINTENANT") } else { tr!("POMODORO") }.to_string(),
+            etiquette: match (t.is_some(), active) {
+                (true, true) => tr!("MAINTENANT"),
+                (true, false) => tr!("ENSUITE"),
+                _ => tr!("POMODORO"),
+            }
+            .to_string(),
             droite,
             titre: t.map_or(tr!("Session libre").to_string(), |t| t.title.clone()),
             etape,
@@ -475,7 +494,13 @@ impl App {
                 self.data.settings.widget = !self.data.settings.widget;
                 self.touch();
             }
-            widget::Event::Bouton(i) => self.bouton_pomo(i),
+            widget::Event::Bouton(i) => {
+                // démarrer depuis le widget : sur la tâche qu'il montre
+                if self.pomo.is_none() {
+                    self.pomo_task = self.tache_widget();
+                }
+                self.bouton_pomo(i);
+            }
             widget::Event::Deplace(x, y) => {
                 self.data.settings.widget_pos = Some((x, y));
                 self.touch();
@@ -665,7 +690,7 @@ impl App {
     /// Essais : rend le widget sans fenêtre et le pose sur une image (ou le fond de la palette).
     pub fn capture_widget(&mut self, out: &std::path::Path, fond: Option<&std::path::Path>) {
         let ppp = 1.25; // comme les maquettes
-        let v = self.vue_pomo(true);
+        let v = self.vue_pomo(true, true);
         let mut r = widget::Rendu::new(self.polices.clone());
         let (w, h, px, _) = r.rendre(&v, ppp, None, false);
         let m = (24.0 * ppp) as usize;

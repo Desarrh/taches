@@ -276,3 +276,4 @@ oui = yes
 Étape {i} sur {n} = Step {i} of {n}
 Étapes = Steps
 étape {i}/{n} = step {i}/{n}
+ENSUITE = NEXT

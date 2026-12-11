@@ -112,7 +112,7 @@ impl Default for Settings {
             widget: true,
             widget_fond: 0.7,
             widget_touche: "Ctrl+Alt+T".into(),
-            widget_touche_main: "Ctrl+Alt+G".into(),
+            widget_touche_main: "Ctrl+Alt+W".into(),
             widget_plein_ecran: true,
             widget_pos: None,
         }
