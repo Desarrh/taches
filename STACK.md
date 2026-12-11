@@ -14,7 +14,7 @@ Refaire Microsoft To Do en Rust, plus rapide, local, avec des QoL. Dépôt publi
 |---|---|
 | Langage | Rust, édition 2024 |
 | Interface | egui 0.37 + winit 0.30, rendu CPU (`softbuffer` + `hdrshot-egui-backend`), comme Mémoire et l'Explorateur |
-| Socle | `socle` v0.1.8 : `i18n` (français / anglais), `ui` (thème, icônes, palette Ctrl+K, aide F1, toasts, champ de recherche, modale), `fuzzy`, `keys`, `settings` (lecture tolérante), `paths::write_atomic`, `crash`, `instance`, `testmode` |
+| Socle | `socle` v0.2.2 (feature `habillage` : thème Sombre / Clair / Comme Windows, fond d'image, verre réglable jusqu'à 0 %, identité `TACHES`) : `i18n` (français / anglais), `ui` (thème, icônes, palette Ctrl+K, aide F1, toasts, champ de recherche, modale), `fuzzy`, `keys`, `settings` (lecture tolérante), `paths::write_atomic`, `crash`, `instance`, `testmode` |
 | Dates | `chrono` (heure locale, sérialisation ISO) |
 | Sons | synthèse maison en WAV mémoire, `PlaySoundW` (`SND_MEMORY` + `SND_ASYNC`) |
 | Windows | `windows-sys` 0.61 : zone de notification (`Shell_NotifyIconW`, notifications `NIF_INFO`), registre `Run`, `PlaySoundW` |
@@ -29,15 +29,23 @@ Refaire Microsoft To Do en Rust, plus rapide, local, avec des QoL. Dépôt publi
 | `src/nlp.rs` | saisie naturelle en français, et en anglais quand l'interface est en anglais (`parse`, `parse_when`, `describe`), sans regex |
 | `lang/en.txt` | table anglaise (clé = texte français) |
 | `src/sound.rs` | sons synthétisés (ding, palier montant, final, pomodoro) ; `MUTE` en mode test |
+| `src/app/dessin.rs` | dessin « registre » : rail, échéancier groupé par échéance, détail, Pomodoro, suggestions, réglages (Général / Apparence / Widget) |
+| `src/widget.rs` | widget flottant du pomodoro (fenêtre Win32 à part, thread à part) |
 | `src/tray.rs` | icône, menu, info-bulle (mini-minuteur), notification discrète, démarrage avec Windows |
 
 **Flux** : le dessin collecte des `Act`, appliquées après l'image. `tick()` tourne même fenêtre cachée : rappels, phases du pomodoro, passage à minuit (Ma journée et compteurs), enregistrement. La boucle dort jusqu'au prochain évènement utile (rappel, minuit, seconde du pomodoro, écriture), sans sondage.
 
 **Données** : un seul fichier `%APPDATA%\Taches\taches.json` (`TACHES_DIR` pour les essais), écrit après 400 ms de calme (3 s au plus) sur un thread, en écriture atomique ; écriture immédiate à la fermeture. Fichier illisible → copié en `.bad`, on repart d'une liste vide.
 
-## 4. Direction artistique
+## 4. Direction artistique (v0.4.0, maquette A « registre »)
 
-Thème du socle (crème / bleu nuit, bascule ☀/🌙), icônes vectorielles du socle (20 proposées pour les listes). Doré `#F2B84B` pour l'étoile et l'éclat de la coche. Lignes en cartes arrondies 6, barre latérale `side`, panneau de détail `surface`. Ni gras ni emoji (police légère). Curseur de saisie fixe : pas de clignotement, donc aucun réveil au repos.
+Reprise trait pour trait de `socle/examples/maquettes_taches.rs` (`taches_registre`, rendue au zoom 1,25 : 1 pt = 1,25 px sur les PNG) : rail 212 pt (recherche 30 pt arrondie 6, vues espacées de 32, listes de 30, bloc pomodoro en bas sans anneau), échéancier (titre Segoe UI Black 30, saisie arrondie 6, colonnes Tâche / Liste à −262 / Échéance à −150 / Rappel à −34 du bord, lignes de 29 pt, groupes En retard / Aujourd'hui / Demain / Cette semaine / Plus tard / Sans date), détail 330 pt (propriétés en tableau clé / valeur, lignes de 42), barre d'état 26 pt. Un accent (celui de l'identité, `#FF8A65` / `#B4471F`) + neutres, gras pour les en-têtes. Sans cartes ; séparateurs fins. Textes courts : icônes + infobulles dans la barre d'état et le détail (menus ▾ pour les choix rapides), pas de lignes d'aide.
+
+Fond uni par défaut (comme la maquette) ; une image se choisit dans Réglages → Apparence (ou Ctrl+K) : toute la fenêtre devient une seule surface de verre, opacité réglable jusqu'à 0 %. Coche dorée (`#F2B84B`) pour l'éclat seulement. Curseur de saisie fixe : aucun réveil au repos.
+
+**Widget du pomodoro** (le bloc « Maintenant » de la maquette B) : 440 pt de large, arrondi 14, fond à l'opacité choisie (70 % par défaut, jusqu'à 0 %), texte détouré d'un halo d'autant plus net que le fond est transparent. Fenêtre `WS_EX_LAYERED | TRANSPARENT | NOACTIVATE | TOOLWINDOW | TOPMOST` peinte par `UpdateLayeredWindow` (alpha par pixel, rendu egui CPU dans un 2e contexte qui partage les polices) sur son propre thread. Visible seulement pendant un pomodoro (en marche ou en pause), coin bas droit de l'écran principal par défaut.
+- Afficher / masquer : Ctrl+Alt+T (réglable) ; masqué tout seul quand une appli est en plein écran (`SHQueryUserNotificationState`, ou fenêtre de premier plan qui couvre son écran sans être agrandie ; revu à chaque changement de premier plan et à chaque mise à jour).
+- Déplacer, cliquer ses boutons : Ctrl+Alt+G (réglable, ou Ctrl+K « Widget : déplacer, cliquer ») : la souris ne le traverse plus (liseré d'accent), on le glisse n'importe où hors des boutons, on clique Pause / Passer / Étape faite ; il redevient traversant 1,5 s après que la souris est sortie (8 s si elle n'y vient pas). Jamais de focus. Position gardée.
 
 ## 5. Conventions
 
@@ -46,6 +54,7 @@ Thème du socle (crème / bleu nuit, bascule ☀/🌙), icônes vectorielles du 
 - Compteur : `target > 0` ; `period` = début du jour ou de la semaine (lundi) ; au changement de période, `count = 0` et la tâche redevient à faire.
 - Une tâche terminée reste à sa place 5 s (`UNDO_SECS`) avec « Annuler ».
 - **Règle n° 0** : en mode test (`SOCLE_TEST=1` / `--test-hors-ecran`), fenêtre invisible, `sound::MUTE`, pas d'icône de notification donc aucune notification, pas d'écriture dans le registre. `TACHES_CAPTURE=x.png` capture la fenêtre invisible (PrintWindow) puis quitte ; `TACHES_ESSAI=detail|suggestions|planifie` prépare un état.
+- `TACHES_ESSAI=registre|widget` (état des captures), `TACHES_ECHELLE=1.25` (1280 × 800 pt au zoom des maquettes), `TACHES_WIDGET_CAPTURE=x.png` (+ `TACHES_WIDGET_FOND`, `TACHES_WIDGET_OPACITE`) rend le widget sans fenêtre sur une image ; `TACHES_WIDGET=1` crée le vrai widget hors de l'écran (sans raccourcis globaux). Données de capture : `test-data/registre/gen.py`.
 - Git : auteur `Desarrh`.
 
 ## 6. Fonctionnalités
@@ -58,6 +67,8 @@ Mesures (i9-9900K, release) :
 - RAM privée au repos 18,5 Mo (working set 33 Mo) ;
 - CPU au repos : 0 ms sur 10 s ;
 - saisie naturelle : 2,7 µs par appel ; génération d'un son : 0,1 à 1,1 ms.
+
+**v0.4.0 (même méthode, test-data/taches.json, 3 essais, médiane)** : démarrage 105 ms (167 ms en 0.3.1) ; CPU au repos 0 ms sur 20 s (0) ; RAM privée 18,9 Mo (17,7 Mo) ; exe 9,99 Mo (7,13 Mo : décodage d'images du fond). Widget affiché (vraie fenêtre hors écran) : minuteur en pause 8 M cycles sur 20 s, RAM 23,8 Mo ; minuteur en marche 470 M cycles sur 20 s (≈ 16 ms de CPU, une image par seconde, fenêtre de test principale comprise), RAM 25,8 Mo.
 
 **Pomodoro (v0.2.0)** : onglet dédié (Ctrl+0) avec le temps restant en grand dans un anneau qui se remplit (accent pour le travail, vert doux pour les pauses), phase et rang (« Travail 2/4 »), Démarrer / Pause / Reprendre (Espace), Passer, Réinitialiser. Un seul minuteur pour l'onglet, la barre de titre, la barre latérale et l'info-bulle de l'icône. Sans tâche, c'est une session libre (`free_spent`, compté à part) ; le sélecteur, ou un glisser d'une tâche sur « Pomodoro », l'attache à une tâche (`spent`). Le travail entamé est compté quand on passe ou réinitialise. L'anneau se redessine à 30 i/s seulement quand le minuteur tourne et que l'onglet est affiché ; en pause, aucun réveil.
 

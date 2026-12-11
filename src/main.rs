@@ -6,6 +6,7 @@ mod model;
 mod nlp;
 mod sound;
 mod tray;
+mod widget;
 
 use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
 use std::num::NonZeroU32;
@@ -32,10 +33,12 @@ enum UserEvent {
     Tray(tray::Event),
     /// arguments d'une 2e instance
     Args(Vec<String>),
+    Widget(widget::Event),
 }
 
 struct Runner {
     ctx: egui::Context,
+    proxy: winit::event_loop::EventLoopProxy<UserEvent>,
     gfx: Option<Gfx>,
     app: Option<app::App>,
     next_repaint: Option<Instant>,
@@ -44,6 +47,7 @@ struct Runner {
     args: Vec<String>,
     title: String,
     frames: u32,
+    attente: u32,
 }
 
 /// Données : `%APPDATA%\Taches\taches.json` ; `TACHES_DIR` pour les tests et essais.
@@ -74,7 +78,7 @@ impl Runner {
             return;
         }
         let Ok(mut buf) = gfx.surface.buffer_mut() else { return };
-        buf.fill(app.pal.clear_u32());
+        app.hab.composer(&self.ctx, &mut buf, w.get() as usize, h.get() as usize);
         {
             let px: &mut [[u8; 4]] = bytemuck::cast_slice_mut(&mut buf[..]);
             let mut target = BufferMutRef::new(px, w.get() as usize, h.get() as usize);
@@ -82,11 +86,22 @@ impl Runner {
         }
         let _ = buf.present();
         self.frames += 1;
+        // le fond d'image se prépare sur un thread : la capture l'attend (2 s au plus)
+        let pret = app.hab.fond_actif().source.est_uni() || app.hab.calques().is_some() || self.attente > 120;
+        if self.frames == 8 && !pret {
+            self.frames = 7;
+            self.attente += 1;
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
         // essais : `TACHES_CAPTURE=fichier.png` avec le mode test → capture PrintWindow puis sortie
         if self.frames == 8 && socle::testmode::enabled() {
             if let (Some(out), Some(g)) = (std::env::var_os("TACHES_CAPTURE"), &self.gfx) {
                 if let Some((w, h, px)) = socle::testmode::capture(hwnd_of(&g.window)) {
-                    let _ = image::save_buffer(&out, &px, w, h, image::ColorType::Rgba8);
+                    // seulement la zone cliente (sans le cadre de la fenêtre)
+                    let (cx, cy, cw, ch) = client_dans_fenetre(hwnd_of(&g.window)).unwrap_or((0, 0, w, h));
+                    let mut img = image::RgbaImage::from_raw(w, h, px).unwrap_or_default();
+                    let img = image::imageops::crop(&mut img, cx, cy, cw.min(w - cx), ch.min(h - cy)).to_image();
+                    let _ = img.save(&out);
                 }
                 std::process::exit(0);
             }
@@ -173,12 +188,21 @@ impl ApplicationHandler<UserEvent> for Runner {
         let window = Rc::new(el.create_window(attrs).expect("création de la fenêtre"));
         if test {
             socle::testmode::hide(hwnd_of(&window));
+            // essais : `TACHES_ECHELLE=1.25` → 1280 × 800 points à cette échelle (cadrage des maquettes)
+            if let Some(e) = std::env::var("TACHES_ECHELLE").ok().and_then(|v| v.parse::<f32>().ok()) {
+                let _ = window.request_inner_size(winit::dpi::PhysicalSize::new((1280.0 * e) as u32, (800.0 * e) as u32));
+                self.ctx.set_zoom_factor(e / window.scale_factor() as f32);
+            }
         }
         let context = softbuffer::Context::new(window.clone()).expect("softbuffer");
         let surface = softbuffer::Surface::new(&context, window.clone()).expect("surface");
         let egui = egui_winit::State::new(self.ctx.clone(), egui::ViewportId::ROOT, &*window, Some(window.scale_factor() as f32), None, Some(8192));
         let renderer = EguiSoftwareRender::new(ColorFieldOrder::Bgra);
         let mut a = app::App::new(&self.ctx, data_path());
+        let p = self.proxy.clone();
+        a.widget_sink = Some(Box::new(move |e| {
+            let _ = p.send_event(UserEvent::Widget(e));
+        }));
         tray::DODO.store(a.penombre.is_some(), std::sync::atomic::Ordering::Relaxed);
         if let Some(msg) = socle::crash::pending_toast("Taches", socle::tr!("Tâches")) {
             a.toasts.error(msg);
@@ -188,6 +212,14 @@ impl ApplicationHandler<UserEvent> for Runner {
         }
         a.on_args(&std::mem::take(&mut self.args));
         a.essai();
+        // essais : `TACHES_WIDGET_CAPTURE=fichier.png` rend le widget sans fenêtre, sur une image
+        if test {
+            if let Some(out) = std::env::var_os("TACHES_WIDGET_CAPTURE") {
+                let fond = std::env::var_os("TACHES_WIDGET_FOND").map(PathBuf::from);
+                a.capture_widget(std::path::Path::new(&out), fond.as_deref());
+                std::process::exit(0);
+            }
+        }
         self.app = Some(a);
         self.gfx = Some(Gfx { window, egui, _context: context, surface, renderer });
         if test || !self.start_hidden {
@@ -245,6 +277,12 @@ impl ApplicationHandler<UserEvent> for Runner {
                 }
                 tray::Event::Quit => self.quit(),
             },
+            UserEvent::Widget(e) => {
+                if let Some(a) = self.app.as_mut() {
+                    a.on_widget(e);
+                }
+                self.redraw();
+            }
             UserEvent::Args(args) => {
                 if let Some(a) = self.app.as_mut() {
                     a.on_args(&args);
@@ -290,6 +328,22 @@ impl ApplicationHandler<UserEvent> for Runner {
             a.flush();
         }
         tray::stop();
+    }
+}
+
+/// Zone cliente dans le rectangle de la fenêtre : (x, y, largeur, hauteur) en pixels.
+fn client_dans_fenetre(hwnd: isize) -> Option<(u32, u32, u32, u32)> {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindowRect};
+    unsafe {
+        let h = hwnd as windows_sys::Win32::Foundation::HWND;
+        let (mut w, mut c): (RECT, RECT) = (std::mem::zeroed(), std::mem::zeroed());
+        let mut o = POINT { x: 0, y: 0 };
+        if GetWindowRect(h, &mut w) == 0 || GetClientRect(h, &mut c) == 0 || ClientToScreen(h, &mut o) == 0 {
+            return None;
+        }
+        Some(((o.x - w.left).max(0) as u32, (o.y - w.top).max(0) as u32, c.right as u32, c.bottom as u32))
     }
 }
 
@@ -343,6 +397,6 @@ fn main() {
     ctx.set_request_repaint_callback(move |info| {
         let _ = p2.send_event(UserEvent::RepaintAt(Instant::now() + info.delay));
     });
-    let mut runner = Runner { ctx, gfx: None, app: None, next_repaint: None, visible: false, start_hidden, args, title: String::new(), frames: 0 };
+    let mut runner = Runner { ctx, proxy, gfx: None, app: None, next_repaint: None, visible: false, start_hidden, args, title: String::new(), frames: 0, attente: 0 };
     let _ = event_loop.run_app(&mut runner);
 }

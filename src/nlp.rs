@@ -433,6 +433,15 @@ pub fn describe(d: NaiveDate, t: Option<NaiveTime>, today: NaiveDate) -> String 
     s
 }
 
+/// En-têtes de groupe : « ven. 11 » / "Fri 11".
+pub fn describe_court(d: NaiveDate) -> String {
+    if english() {
+        return d.format("%a %-d").to_string();
+    }
+    const JOURS: [&str; 7] = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."];
+    format!("{} {}", JOURS[d.weekday().num_days_from_monday() as usize], d.day())
+}
+
 /// "today", "Mon, Nov 30", "Mar 12, 2027", suivi de ", 6:00 PM" si heure.
 fn describe_en(d: NaiveDate, t: Option<NaiveTime>, today: NaiveDate) -> String {
     let mut s = match (d - today).num_days() {

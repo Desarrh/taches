@@ -83,11 +83,39 @@ pub struct Settings {
     pub suggestions_matin: bool,
     /// "fr", "en", ou "" pour suivre Windows
     pub langue: String,
+    /// thème, fond, verre, accent (socle) ; l'ancien `sombre` y est converti au démarrage
+    pub apparence: socle::theme::Apparence,
+    /// widget flottant du pomodoro (visible pendant un pomodoro)
+    pub widget: bool,
+    /// opacité de son fond, 0..=1
+    pub widget_fond: f32,
+    pub widget_touche: String,
+    pub widget_touche_main: String,
+    /// masqué quand une appli est en plein écran
+    pub widget_plein_ecran: bool,
+    /// coin haut gauche en pixels ; None = coin bas droit de l'écran principal
+    pub widget_pos: Option<(i32, i32)>,
+}
+
+/// Apparence de départ : le registre sur fond uni (maquette A), accent de l'appli.
+pub fn apparence_defaut() -> socle::theme::Apparence {
+    socle::theme::Apparence { fond: Some(socle::theme::fond::Fond::default()), accent: socle::theme::ModeAccent::Appli, ..Default::default() }
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { sombre: None, sons: true, volume: 0.6, pomo_travail: 25, pomo_pause: 5, pomo_longue: 15, pomo_cycles: 4, notifications: true, demarrage_windows: true, suggestions_matin: true, langue: String::new() }
+        Settings {
+            sombre: None,
+            sons: true, volume: 0.6, pomo_travail: 25, pomo_pause: 5, pomo_longue: 15, pomo_cycles: 4, notifications: true, demarrage_windows: true, suggestions_matin: true,
+            langue: String::new(),
+            apparence: apparence_defaut(),
+            widget: true,
+            widget_fond: 0.7,
+            widget_touche: "Ctrl+Alt+T".into(),
+            widget_touche_main: "Ctrl+Alt+G".into(),
+            widget_plein_ecran: true,
+            widget_pos: None,
+        }
     }
 }
 
