@@ -1033,6 +1033,16 @@ impl App {
 
     // ------------------------------------------------------------------ commandes
 
+    /// Palette des fenêtres posées par-dessus (Ctrl+K, aide, réglages, confirmation) : fond opaque quand
+    /// le verre est invisible, sinon leur texte se mêlerait à celui de la liste en dessous.
+    fn pal_dessus(&self) -> Colors {
+        let mut p = self.pal;
+        if self.hab.verre_invisible() {
+            p.surface = self.hab.palette_base().surface;
+        }
+        p
+    }
+
     fn commands(&self) -> Vec<Command> {
         let sel = self.sel.is_some();
         let mut c = vec![

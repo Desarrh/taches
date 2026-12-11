@@ -126,10 +126,11 @@ impl App {
         }
         let cmds = self.commands();
         self.palette.handle_shortcut(&ctx);
-        if let Some(id) = self.palette.show(&ctx, &self.pal, &cmds) {
+        let dessus = self.pal_dessus();
+        if let Some(id) = self.palette.show(&ctx, &dessus, &cmds) {
             self.run(&ctx, &id);
         }
-        socle::ui::help_window(&ctx, &self.pal, &mut self.help, &cmds);
+        socle::ui::help_window(&ctx, &dessus, &mut self.help, &cmds);
         let modal = self.palette.is_open() || self.help || self.settings_open || self.confirm_delete_list.is_some();
         if !modal {
             self.keys(&ctx);
@@ -1355,7 +1356,7 @@ impl App {
     // ------------------------------------------------------------------ réglages
 
     fn settings_ui(&mut self, ctx: &egui::Context) {
-        let p = self.pal;
+        let p = self.pal_dessus();
         let mut s = self.data.settings.clone();
         let mut onglet = self.settings_tab;
         let mut coin = false;
@@ -1469,7 +1470,7 @@ impl App {
     }
 
     fn confirm_list_ui(&mut self, ctx: &egui::Context, id: u64) {
-        let p = self.pal;
+        let p = self.pal_dessus();
         let name = self.data.list_name(id).to_string();
         let k = self.data.tasks.iter().filter(|t| t.list == id).count();
         let mut go = false;
