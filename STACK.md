@@ -14,7 +14,7 @@ Refaire Microsoft To Do en Rust, plus rapide, local, avec des QoL. Dépôt publi
 |---|---|
 | Langage | Rust, édition 2024 |
 | Interface | egui 0.37 + winit 0.30, rendu CPU (`softbuffer` + `hdrshot-egui-backend`), comme Mémoire et l'Explorateur |
-| Socle | `socle` v0.2.3 (feature `habillage` : thème Sombre / Clair / Comme Windows, fond d'image, verre réglable jusqu'à 0 %, flou du verre réglable jusqu'à net, verre invisible avec texte détouré (`contour_texte`), identité `TACHES` ; fenêtres posées par-dessus — Ctrl+K, aide, réglages — opaques quand le verre est invisible) : `i18n` (français / anglais), `ui` (thème, icônes, palette Ctrl+K, aide F1, toasts, champ de recherche, modale), `fuzzy`, `keys`, `settings` (lecture tolérante), `paths::write_atomic`, `crash`, `instance`, `testmode` |
+| Socle | `socle` v0.2.4 (feature `habillage` : thème Sombre / Clair / Comme Windows, fond d'image, verre réglable jusqu'à 0 %, flou du verre réglable jusqu'à net, verre invisible avec texte détouré (`contour_texte`), identité `TACHES` ; fenêtres posées par-dessus — Ctrl+K, aide, réglages — toujours opaques : `Palette::popup`) : `i18n` (français / anglais), `ui` (thème, icônes, palette Ctrl+K, aide F1, toasts, champ de recherche, modale), `fuzzy`, `keys`, `settings` (lecture tolérante), `paths::write_atomic`, `crash`, `instance`, `testmode` |
 | Dates | `chrono` (heure locale, sérialisation ISO) |
 | Sons | synthèse maison en WAV mémoire, `PlaySoundW` (`SND_MEMORY` + `SND_ASYNC`) |
 | Windows | `windows-sys` 0.61 : zone de notification (`Shell_NotifyIconW`, notifications `NIF_INFO`), registre `Run`, `PlaySoundW` |
@@ -54,7 +54,7 @@ Fond uni par défaut (comme la maquette) ; une image se choisit dans Réglages �
 - Compteur : `target > 0` ; `period` = début du jour ou de la semaine (lundi) ; au changement de période, `count = 0` et la tâche redevient à faire.
 - Une tâche terminée reste à sa place 5 s (`UNDO_SECS`) avec « Annuler ».
 - **Règle n° 0** : en mode test (`SOCLE_TEST=1` / `--test-hors-ecran`), fenêtre invisible, `sound::MUTE`, pas d'icône de notification donc aucune notification, pas d'écriture dans le registre. `TACHES_CAPTURE=x.png` capture la fenêtre invisible (PrintWindow) puis quitte ; `TACHES_ESSAI=detail|suggestions|planifie` prépare un état.
-- `TACHES_ESSAI=registre|widget` (état des captures), `TACHES_ECHELLE=1.25` (1280 × 800 pt au zoom des maquettes), `TACHES_WIDGET_CAPTURE=x.png` (+ `TACHES_WIDGET_FOND`, `TACHES_WIDGET_OPACITE`) rend le widget sans fenêtre sur une image ; `TACHES_WIDGET=1` crée le vrai widget hors de l'écran (sans raccourcis globaux). Données de capture : `test-data/registre/gen.py`.
+- `TACHES_ESSAI=registre|widget` (état des captures, `TACHES_PALETTE=1` ouvre en plus la palette Ctrl+K), `TACHES_ECHELLE=1.25` (1280 × 800 pt au zoom des maquettes), `TACHES_WIDGET_CAPTURE=x.png` (+ `TACHES_WIDGET_FOND`, `TACHES_WIDGET_OPACITE`) rend le widget sans fenêtre sur une image ; `TACHES_WIDGET=1` crée le vrai widget hors de l'écran (sans raccourcis globaux). Données de capture : `test-data/registre/gen.py`.
 - Git : auteur `Desarrh`.
 
 ## 6. Fonctionnalités

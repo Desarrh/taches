@@ -673,6 +673,9 @@ impl App {
                 if let Ok(v) = std::env::var("TACHES_WIDGET_OPACITE") {
                     self.data.settings.widget_fond = v.parse().unwrap_or(0.7);
                 }
+                if std::env::var_os("TACHES_PALETTE").is_some() {
+                    self.palette.open();
+                }
             }
             Ok("pomodoro") => {
                 self.view = View::Pomodoro;
@@ -1032,16 +1035,6 @@ impl App {
     }
 
     // ------------------------------------------------------------------ commandes
-
-    /// Palette des fenêtres posées par-dessus (Ctrl+K, aide, réglages, confirmation) : fond opaque quand
-    /// le verre est invisible, sinon leur texte se mêlerait à celui de la liste en dessous.
-    fn pal_dessus(&self) -> Colors {
-        let mut p = self.pal;
-        if self.hab.verre_invisible() {
-            p.surface = self.hab.palette_base().surface;
-        }
-        p
-    }
 
     fn commands(&self) -> Vec<Command> {
         let sel = self.sel.is_some();
