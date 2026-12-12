@@ -2034,7 +2034,8 @@ dependencies = [
 
 [[package]]
 name = "socle"
-version = "0.3.2"
+version = "0.4.0"
+source = "git+https://github.com/Desarrh/socle?tag=v0.4.0#b9e18f7f765b36e361c759717b285de072cd0fb7"
 dependencies = [
  "egui",
  "image",
@@ -2130,7 +2131,7 @@ dependencies = [
 
 [[package]]
 name = "taches"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "bytemuck",
  "chrono",
