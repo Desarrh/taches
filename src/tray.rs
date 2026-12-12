@@ -63,7 +63,10 @@ fn icon(hwnd: HWND, add: bool) {
         let mut nid = base(hwnd);
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         nid.uCallbackMessage = WM_TRAY;
-        nid.hIcon = LoadIconW(GetModuleHandleW(std::ptr::null()), 1 as _);
+        // icône n° 1 de l'exe à la petite taille de la zone de notification (16, 20 ou 24 px selon
+        // l'échelle, chaque taille est dessinée dans l'ico)
+        let t = GetSystemMetrics(SM_CXSMICON);
+        nid.hIcon = LoadImageW(GetModuleHandleW(std::ptr::null()), 1 as _, IMAGE_ICON, t, t, LR_SHARED) as HICON;
         if nid.hIcon.is_null() {
             nid.hIcon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
         }
