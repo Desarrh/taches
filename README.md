@@ -2,6 +2,8 @@
 
 **[⬇ Télécharger Taches.exe](https://github.com/Desarrh/taches/releases/latest/download/Taches.exe)** · **[⬇ Download Taches.exe](https://github.com/Desarrh/taches/releases/latest/download/Taches.exe)**
 
+Part of [Copper](https://github.com/Desarrh/copper), a set of small Windows apps · [Tasks page with screenshots](https://github.com/Desarrh/copper/blob/main/docs/taches.md)
+
 A fast, local to-do app for Windows, written in Rust (egui, CPU rendering). Inspired by Microsoft To Do, with no account and no sync: everything stays in `%APPDATA%\Taches\taches.json`. A single portable exe, no admin rights.
 
 - **To Do basics**: My Day, Important, Planned, Tasks and your own lists (create, rename, reorder by drag or menu, pick an icon). Tasks have a title, note, due date, reminder, star and steps. Drag a task onto a list, My Day, Important or Planned; drag it onto another task to reorder.
