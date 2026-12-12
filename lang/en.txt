@@ -1,4 +1,4 @@
-# Anglais de Tâches. Une ligne par texte : « français = English ». Anglais américain,
+# Anglais de Tasks. Une ligne par texte : « français = English ». Anglais américain,
 # écrit à la main (checklist : MIGRATION.md du socle, §10).
 @nom = English
 
@@ -47,7 +47,7 @@ Activer les sons = Turn sounds on
 Palette de commandes = Command palette
 Aide (raccourcis) = Help (keyboard shortcuts)
 Fermer la fenêtre (reste dans la zone de notification) = Close window (keeps running in the notification area)
-Quitter Tâches = Quit Tasks
+Quitter Tasks = Quit Tasks
 Aller à {l} = Go to {l}
 Déplacer vers {l} = Move to {l}
 Espace (onglet) = Space (on the tab)
@@ -210,7 +210,7 @@ cycles = rounds
 Notifications de rappel (discrètes, sans son) = Reminder notifications (silent)
 Proposer les suggestions de Ma journée chaque matin = Show My Day suggestions every morning
 Démarrer avec Windows (dans la zone de notification) = Start with Windows (in the notification area)
-Tâches {v} · socle {s} · données : {p} = Tasks {v} · socle {s} · data: {p}
+Tasks {v} · socle {s} · données : {p} = Tasks {v} · socle {s} · data: {p}
 
 # --- Suppression d'une liste ---
 Supprimer la liste « {l} » ? = Delete the list “{l}”?
@@ -231,7 +231,7 @@ Déplacée vers {l} = Moved to {l}
 Ajoutée à Ma journée = Added to My Day
 
 # --- Zone de notification ---
-Ouvrir Tâches = Open Tasks
+Ouvrir Tasks = Open Tasks
 Pomodoro : démarrer / arrêter = Start or stop pomodoro
 Dodo : fin de journée = Bedtime: end the day
 Petite pause = Short break

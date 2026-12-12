@@ -192,10 +192,13 @@ impl App {
         }
         let mut hab = Habillage::new(ctx, theme::identite::TACHES, data.settings.apparence.clone(), theme::system_dark(ctx));
         if socle::testmode::enabled() {
-            hab.set_dossier_cache("TachesTest"); // règle n° 0 : pas le cache de la vraie appli
-            let d = std::env::temp_dir().join("TachesTest");
+            hab.set_dossier_cache("TasksTest"); // règle n° 0 : pas le cache de la vraie appli
+            let d = std::env::temp_dir().join("TasksTest");
             hab.set_dossier_socle(d.join("Socle"));
             hab.set_fichier_centre(d.join("niveau-ecran.txt"));
+        } else if crate::nom() != crate::NOUVEAU {
+            // ancien nom gardé pour cette session (Taches tourne encore ou copie échouée)
+            hab.set_dossier_cache(crate::nom());
         }
         // ancien réglage de thème (bouton soleil / lune) : converti une fois
         if let Some(d) = data.settings.sombre.take() {
@@ -225,7 +228,7 @@ impl App {
             path,
             toasts: Default::default(),
             out: Out::default(),
-            title: tr!("Tâches").into(),
+            title: "Tasks".into(),
             dirty: None,
             writer: None,
             generation: 1,
@@ -365,7 +368,7 @@ impl App {
         if let Some(d) = self.save_tick() {
             at(d);
         }
-        let app = tr!("Tâches");
+        let app = "Tasks";
         let title = self.pomo_label().map_or(app.to_string(), |l| format!("{l} — {app}"));
         if title != self.title {
             tray::set_tip(&title);
@@ -1089,7 +1092,7 @@ impl App {
             Command::new("palette", tr!("Palette de commandes")).group(tr!("Réglages")).keys("Ctrl+K").icon(Icon::Command),
             Command::new("help", tr!("Aide (raccourcis)")).group(tr!("Réglages")).keys("F1").icon(Icon::Help),
             Command::new("hide", tr!("Fermer la fenêtre (reste dans la zone de notification)")).group(tr!("Réglages")).keys("Échap Échap"),
-            Command::new("quit", tr!("Quitter Tâches")).group(tr!("Réglages")).keys("Ctrl+Q").icon(Icon::Power),
+            Command::new("quit", tr!("Quitter Tasks")).group(tr!("Réglages")).keys("Ctrl+Q").icon(Icon::Power),
         ];
         for l in &self.data.lists {
             c.push(Command::new(format!("list:{}", l.id), tr!("Aller à {l}", l = self.data.list_label(l))).group(tr!("Listes")).icon(list_icon(&l.icon)));
@@ -1391,7 +1394,7 @@ pub fn fmt_spent(secs: u64) -> String {
     if m >= 60 { tr!("{h} h {m}", h = m / 60, m = format!("{:02}", m % 60)) } else { tr!("{n} min", n = m) }
 }
 
-/// Pénombre à côté des autres apps (`<Dev>\penombre\dist\Penombre.exe`), ou `TACHES_PENOMBRE`.
+/// Relais Pénombre à côté des autres apps (`<Dev>\penombre\dist\Penombre.exe`, transmis à Control), ou `TACHES_PENOMBRE`.
 fn penombre() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("TACHES_PENOMBRE") {
         return Some(PathBuf::from(p)).filter(|p| p.is_file());

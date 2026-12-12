@@ -138,7 +138,7 @@ pub fn run(args: &[String], path: &Path) -> Option<i32> {
     if socle::testmode::enabled() {
         return Some(direct(args, path));
     }
-    Some(match socle::instance::start("Taches", args) {
+    Some(match socle::instance::start(crate::nom(), args) {
         socle::instance::Start::Forwarded => 0,
         // pas d'instance : on garde le verrou le temps d'écrire, sans ouvrir de fenêtre
         socle::instance::Start::Primary(_i) => direct(args, path),

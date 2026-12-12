@@ -1,10 +1,10 @@
-# Tâches
+# Tasks
 
-**[⬇ Télécharger Taches.exe](https://github.com/Desarrh/taches/releases/latest/download/Taches.exe)** · **[⬇ Download Taches.exe](https://github.com/Desarrh/taches/releases/latest/download/Taches.exe)**
+**[⬇ Télécharger Tasks.exe](https://github.com/Desarrh/tasks/releases/latest/download/Tasks.exe)** · **[⬇ Download Tasks.exe](https://github.com/Desarrh/tasks/releases/latest/download/Tasks.exe)**
 
 Part of [Copper](https://github.com/Desarrh/copper), a set of small Windows apps · [Tasks page with screenshots](https://github.com/Desarrh/copper/blob/main/docs/taches.md)
 
-A fast, local to-do app for Windows, written in Rust (egui, CPU rendering). Inspired by Microsoft To Do, with no account and no sync: everything stays in `%APPDATA%\Taches\taches.json`. A single portable exe, no admin rights.
+A fast, local to-do app for Windows (formerly Tâches), written in Rust (egui, CPU rendering). Inspired by Microsoft To Do, with no account and no sync: everything stays in `%APPDATA%\Tasks\taches.json`. A single portable exe, no admin rights.
 
 - **To Do basics**: My Day, Important, Planned, Tasks and your own lists (create, rename, reorder by drag or menu, pick an icon). Tasks have a title, note, due date, reminder, star and steps. Drag a task onto a list, My Day, Important or Planned; drag it onto another task to reorder.
 - **Natural input** (French and English, see below): `beurre demain 18h #courses !` gives the title, due date and reminder, list (created if needed) and importance, with a live preview while you type. Understands `demain`, `lundi`, `dans 3 jours`, `18h30`, `le 12`, `3 déc`, `ce soir`, `x8` / `8 fois`…
@@ -27,6 +27,6 @@ With the English interface, natural input understands English too: `buy milk tom
 
 All sounds are synthesized in code (no files, no audio library). Volume and mute are in the settings.
 
-`Taches.exe --ajouter "beurre demain #courses"` adds a task (forwarded to the running instance).
+`Tasks.exe --ajouter "beurre demain #courses"` adds a task (forwarded to the running instance).
 
 Build: `cargo build --release`. GPL-3.0-or-later license.

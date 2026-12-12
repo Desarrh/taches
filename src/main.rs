@@ -50,9 +50,25 @@ struct Runner {
     attente: u32,
 }
 
-/// Données : `%APPDATA%\Taches\taches.json` ; `TACHES_DIR` pour les tests et essais.
+pub const ANCIEN: &str = "Taches";
+pub const NOUVEAU: &str = "Tasks";
+static NOM: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Tout au début de `main` : déplace les données de l'ancien nom Taches (hors mode test, sauf
+/// `SOCLE_RENOMMAGE=1`). Le nom renvoyé sert à tout pendant la session.
+fn init_nom() -> &'static str {
+    let force = std::env::var_os("SOCLE_RENOMMAGE").is_some_and(|v| v == "1");
+    *NOM.get_or_init(|| if !socle::testmode::enabled() || force { socle::instance::renommage(ANCIEN, NOUVEAU) } else { NOUVEAU })
+}
+
+/// Nom du dossier et de l'instance : Tasks (Taches si l'ancien tourne encore ou si la copie a échoué).
+pub fn nom() -> &'static str {
+    NOM.get().copied().unwrap_or(NOUVEAU)
+}
+
+/// Données : `%APPDATA%\Tasks\taches.json` (anciennement `Taches`) ; `TACHES_DIR` pour les tests et essais.
 fn data_path() -> PathBuf {
-    let dir = std::env::var_os("TACHES_DIR").map(PathBuf::from).unwrap_or_else(|| socle::paths::config_dir("Taches"));
+    let dir = std::env::var_os("TACHES_DIR").map(PathBuf::from).unwrap_or_else(|| socle::paths::config_dir(nom()));
     dir.join("taches.json")
 }
 
@@ -179,7 +195,7 @@ impl ApplicationHandler<UserEvent> for Runner {
         }
         let test = socle::testmode::enabled();
         let attrs = Window::default_attributes()
-            .with_title(socle::tr!("Tâches"))
+            .with_title("Tasks")
             .with_inner_size(LogicalSize::new(1080.0, 700.0))
             .with_min_inner_size(LogicalSize::new(560.0, 360.0))
             .with_window_icon(window_icon())
@@ -204,7 +220,7 @@ impl ApplicationHandler<UserEvent> for Runner {
             let _ = p.send_event(UserEvent::Widget(e));
         }));
         tray::DODO.store(a.penombre.is_some(), std::sync::atomic::Ordering::Relaxed);
-        if let Some(msg) = socle::crash::pending_toast("Taches", socle::tr!("Tâches")) {
+        if let Some(msg) = socle::crash::pending_toast(nom(), "Tasks") {
             a.toasts.error(msg);
         }
         if !test {
@@ -354,7 +370,8 @@ fn window_icon() -> Option<winit::window::Icon> {
 }
 
 fn main() {
-    socle::crash::install("Taches", env!("CARGO_PKG_VERSION"));
+    init_nom();
+    socle::crash::install(nom(), env!("CARGO_PKG_VERSION"));
     let args: Vec<String> = std::env::args().skip(1).collect();
     let test = socle::testmode::enabled();
     if test {
@@ -372,7 +389,7 @@ fn main() {
         // règle n° 0 : ni notification, ni icône pendant les tests
         socle::testmode::low_priority();
     } else {
-        match socle::instance::start("Taches", &args) {
+        match socle::instance::start(nom(), &args) {
             socle::instance::Start::Forwarded => return,
             socle::instance::Start::Primary(i) => instance = Some(i),
             socle::instance::Start::Alone => {}
@@ -399,4 +416,25 @@ fn main() {
     });
     let mut runner = Runner { ctx, proxy, gfx: None, app: None, next_repaint: None, visible: false, start_hidden, args, title: String::new(), frames: 0, attente: 0 };
     let _ = event_loop.run_app(&mut runner);
+}
+
+#[cfg(test)]
+mod tests_renommage {
+    /// Faux profil : `%APPDATA%\\Taches` et `%LOCALAPPDATA%\\Taches` → Tasks, ancien en `.migre`.
+    #[test]
+    fn migration_taches_vers_tasks() {
+        let t = std::env::temp_dir().join(format!("tasks-migration-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let (roam, local) = (t.join("Roaming"), t.join("Local"));
+        std::fs::create_dir_all(roam.join(super::ANCIEN)).unwrap();
+        std::fs::create_dir_all(local.join(super::ANCIEN).join("fonds")).unwrap();
+        std::fs::write(roam.join(super::ANCIEN).join("taches.json"), b"{\"version\":1}").unwrap();
+        std::fs::write(local.join(super::ANCIEN).join("fonds").join("f.bin"), b"f").unwrap();
+        let m = socle::paths::migrer_dans(&[roam.clone(), local.clone()], super::ANCIEN, super::NOUVEAU);
+        assert!(!matches!(m, socle::paths::Migration::Echec(_)));
+        assert_eq!(std::fs::read(roam.join("Tasks").join("taches.json")).unwrap(), b"{\"version\":1}");
+        assert_eq!(std::fs::read(local.join("Tasks").join("fonds").join("f.bin")).unwrap(), b"f");
+        assert!(roam.join("Taches.migre").is_dir() && local.join("Taches.migre").is_dir() && !roam.join("Taches").exists());
+        let _ = std::fs::remove_dir_all(&t);
+    }
 }

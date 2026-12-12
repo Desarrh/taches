@@ -710,7 +710,7 @@ fn run(polices: egui::FontDefinitions, hors_ecran: bool) {
         let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: classe.as_ptr(), hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW), ..std::mem::zeroed() };
         RegisterClassW(&wc);
         let ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
-        let titre = wide("Tâches — pomodoro");
+        let titre = wide("Tasks — pomodoro");
         let h = CreateWindowExW(ex, classe.as_ptr(), titre.as_ptr(), WS_POPUP, -32000, -32000, 10, 10, std::ptr::null_mut(), std::ptr::null_mut(), inst, std::ptr::null());
         if h.is_null() {
             return;

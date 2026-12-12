@@ -1424,7 +1424,7 @@ impl App {
                             e.raccourci = Raccourci::lire(k);
                             e
                         });
-                    if let Some(i) = socle::ui::raccourcis::editeur(ui, &p, Id::unique("taches-rac"), "Tâches", &mut liste) {
+                    if let Some(i) = socle::ui::raccourcis::editeur(ui, &p, Id::unique("taches-rac"), "Tasks", &mut liste) {
                         let t = liste[i].raccourci.map(|r| r.texte()).unwrap_or_default();
                         if t.is_empty() || widget::touche(&t).is_some() {
                             *(if i == 0 { &mut s.widget_touche } else { &mut s.widget_touche_main }) = t;
@@ -1482,7 +1482,7 @@ impl App {
                     ui.checkbox(&mut s.suggestions_matin, tr!("Proposer les suggestions de Ma journée chaque matin"));
                     ui.checkbox(&mut s.demarrage_windows, tr!("Démarrer avec Windows (dans la zone de notification)"));
                     ui.add_space(8.0);
-                    ui.label(RichText::new(tr!("Tâches {v} · socle {s} · données : {p}", v = env!("CARGO_PKG_VERSION"), s = socle::VERSION, p = self.path.display())).size(theme::taille::META).color(p.muted));
+                    ui.label(RichText::new(tr!("Tasks {v} · socle {s} · données : {p}", v = env!("CARGO_PKG_VERSION"), s = socle::VERSION, p = self.path.display())).size(theme::taille::META).color(p.muted));
                 }
             });
             ui.add_space(8.0);
