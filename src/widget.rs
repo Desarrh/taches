@@ -63,11 +63,15 @@ pub struct Vue {
     pub progres: f32,
     /// libellés des boutons ; vide = absent
     pub boutons: [String; 3],
+    /// taille du texte de l'appli (Apparence) : tout le bloc grandit avec elle
+    pub echelle: f32,
+    /// rayon des coins (Apparence)
+    pub rayon: f32,
 }
 
 impl Default for Vue {
     fn default() -> Self {
-        Vue { montrer: false, pal: theme::palette(true), fond: 0.7, etiquette: String::new(), droite: String::new(), titre: String::new(), etape: None, temps: String::new(), phase: String::new(), progres: 0.0, boutons: Default::default() }
+        Vue { montrer: false, pal: theme::palette(true), fond: 0.7, etiquette: String::new(), droite: String::new(), titre: String::new(), etape: None, temps: String::new(), phase: String::new(), progres: 0.0, boutons: Default::default(), echelle: 1.0, rayon: RAYON }
     }
 }
 
@@ -247,7 +251,12 @@ fn plein_ecran(moi: HWND) -> bool {
 
 /// Hauteur du widget en points selon son contenu.
 pub fn hauteur(v: &Vue) -> f32 {
-    if v.etape.is_some() { 186.0 } else { 156.0 }
+    (if v.etape.is_some() { 186.0 } else { 156.0 }) * v.echelle
+}
+
+/// Largeur du widget en points (suit la taille du texte).
+pub fn largeur(v: &Vue) -> f32 {
+    LARGEUR * v.echelle
 }
 
 /// Texte détouré : un halo de la couleur opposée, d'autant plus net que le fond est transparent.
@@ -285,15 +294,18 @@ fn couper(p: &egui::Painter, s: &str, font: &FontId, max: f32) -> String {
 pub fn peindre(p: &egui::Painter, o: Pos2, v: &Vue, survol: Option<usize>, main: bool, avec_cadre: bool) -> [Option<Rect>; 3] {
     let pal = &v.pal;
     let h = hauteur(v);
-    let cadre = Rect::from_min_size(o, vec2(LARGEUR, h)).shrink(0.5);
+    // positions × taille du texte ; les polices sont déjà à cette taille
+    let k = v.echelle;
+    let cadre = Rect::from_min_size(o, vec2(largeur(v), h)).shrink(0.5);
+    let rayon = CornerRadius::same(v.rayon.clamp(0.0, 255.0) as u8);
     let fond = if !avec_cadre { 1.0 } else if main { v.fond.max(0.35) } else { v.fond };
     let surface = if avec_cadre { theme::blend(pal.surface, pal.bg, 0.3) } else { Color32::TRANSPARENT };
-    p.rect_filled(cadre, CornerRadius::same(RAYON as u8), surface.gamma_multiply(fond));
+    p.rect_filled(cadre, rayon, surface.gamma_multiply(fond));
     if main {
-        p.rect_stroke(cadre, CornerRadius::same(RAYON as u8), Stroke::new(1.5, pal.accent), StrokeKind::Inside);
+        p.rect_stroke(cadre, rayon, Stroke::new(1.5, pal.accent), StrokeKind::Inside);
     } else if avec_cadre && fond > 0.05 {
         let reflet = if pal.dark { Color32::WHITE.gamma_multiply(0.14 * fond) } else { pal.border.gamma_multiply(fond) };
-        p.rect_stroke(cadre, CornerRadius::same(RAYON as u8), Stroke::new(1.0, reflet), StrokeKind::Inside);
+        p.rect_stroke(cadre, rayon, Stroke::new(1.0, reflet), StrokeKind::Inside);
     }
     // halo : nul sur un fond opaque, net à 0 %
     let force = ((0.85 - fond) / 0.85).clamp(0.0, 1.0);
@@ -302,29 +314,30 @@ pub fn peindre(p: &egui::Painter, o: Pos2, v: &Vue, survol: Option<usize>, main:
     let f = |s: f32| FontId::proportional(s);
     let fb = |s: f32| FontId::new(s, theme::bold());
     let fd = |s: f32| FontId::new(s, theme::display());
-    let x0 = o.x + MARGE;
-    let x1 = o.x + LARGEUR - MARGE;
+    let x0 = o.x + MARGE * k;
+    let x1 = o.x + largeur(v) - MARGE * k;
 
-    let mut y = o.y + MARGE + 6.0;
+    let mut y = o.y + (MARGE + 6.0) * k;
     let r = texte(p, pos2(x0, y), Align2::LEFT_CENTER, &v.etiquette, fb(11.0), pal.accent, halo);
     if !v.droite.is_empty() {
-        let d = couper(p, &v.droite, &f(12.0), x1 - r.right() - 16.0);
+        let d = couper(p, &v.droite, &f(12.0), x1 - r.right() - 16.0 * k);
         texte(p, pos2(x1, y), Align2::RIGHT_CENTER, &d, f(12.0), pal.muted, halo);
     }
-    y += 28.0;
+    y += 28.0 * k;
     let t = couper(p, &v.titre, &fb(21.0), x1 - x0);
     texte(p, pos2(x0, y), Align2::LEFT_CENTER, &t, fb(21.0), pal.text, halo);
-    if let Some((k, s)) = &v.etape {
-        y += 30.0;
-        let r = texte(p, pos2(x0, y), Align2::LEFT_CENTER, k, f(14.0), pal.muted, halo);
-        let s = couper(p, s, &f(14.0), x1 - r.right() - 10.0);
-        texte(p, pos2(r.right() + 10.0, y), Align2::LEFT_CENTER, &s, f(14.0), pal.text, halo);
+    if let Some((e, s)) = &v.etape {
+        y += 30.0 * k;
+        let r = texte(p, pos2(x0, y), Align2::LEFT_CENTER, e, f(14.0), pal.muted, halo);
+        let s = couper(p, s, &f(14.0), x1 - r.right() - 10.0 * k);
+        texte(p, pos2(r.right() + 10.0 * k, y), Align2::LEFT_CENTER, &s, f(14.0), pal.text, halo);
     }
-    y += 50.0;
-    let r = texte(p, pos2(x0 - 2.0, y), Align2::LEFT_CENTER, &v.temps, fd(52.0), pal.text, halo);
-    let bx = r.right() + 22.0;
-    texte(p, pos2(bx, y - 12.0), Align2::LEFT_CENTER, &v.phase, f(13.0), pal.muted, halo);
-    let jauge = Rect::from_min_size(pos2(bx, y + 2.0), vec2(x1 - bx, 3.0));
+    y += 50.0 * k;
+    let r = texte(p, pos2(x0 - 2.0 * k, y), Align2::LEFT_CENTER, &v.temps, fd(52.0), pal.text, halo);
+    let bx = r.right() + 22.0 * k;
+    let ph = couper(p, &v.phase, &f(13.0), x1 - bx);
+    texte(p, pos2(bx, y - 12.0 * k), Align2::LEFT_CENTER, &ph, f(13.0), pal.muted, halo);
+    let jauge = Rect::from_min_size(pos2(bx, y + 2.0 * k), vec2(x1 - bx, 3.0));
     if force > 0.0 {
         p.rect_filled(jauge.expand(1.0), CornerRadius::same(2), halo);
     }
@@ -338,12 +351,12 @@ pub fn peindre(p: &egui::Painter, o: Pos2, v: &Vue, survol: Option<usize>, main:
         }
         let font = if i == 0 { fb(13.0) } else { f(13.0) };
         let c = if i == 0 { pal.accent } else { pal.text };
-        let r = texte(p, pos2(x, y + 22.0), Align2::LEFT_CENTER, b, font, c, halo);
+        let r = texte(p, pos2(x, y + 22.0 * k), Align2::LEFT_CENTER, b, font, c, halo);
         if survol == Some(i) {
             p.line_segment([pos2(r.left(), r.bottom()), pos2(r.right(), r.bottom())], Stroke::new(1.0, c));
         }
         boutons[i] = Some(r.expand2(vec2(6.0, 5.0)));
-        x = r.right() + 24.0;
+        x = r.right() + 24.0 * k;
     }
     boutons
 }
@@ -352,17 +365,26 @@ pub fn peindre(p: &egui::Painter, o: Pos2, v: &Vue, survol: Option<usize>, main:
 pub struct Rendu {
     ctx: egui::Context,
     rend: EguiSoftwareRender,
+    polices: egui::FontDefinitions,
+    echelle: f32,
 }
 
 impl Rendu {
     pub fn new(polices: egui::FontDefinitions) -> Rendu {
         let ctx = egui::Context::default();
-        ctx.set_fonts(polices);
-        Rendu { ctx, rend: EguiSoftwareRender::new(ColorFieldOrder::Bgra) }
+        ctx.set_fonts(polices.clone());
+        Rendu { ctx, rend: EguiSoftwareRender::new(ColorFieldOrder::Bgra), polices, echelle: 1.0 }
     }
 
     pub fn rendre(&mut self, v: &Vue, ppp: f32, survol: Option<usize>, main: bool) -> (usize, usize, Vec<[u8; 4]>, [Option<Rect>; 3]) {
-        let taille = vec2(LARGEUR, hauteur(v));
+        // taille du texte de l'appli : polices remises à l'échelle seulement quand elle change
+        if v.echelle != self.echelle {
+            let mut d = self.polices.clone();
+            theme::perso::ajuster_polices(&mut d, None, v.echelle, v.echelle);
+            self.ctx.set_fonts(d);
+            self.echelle = v.echelle;
+        }
+        let taille = vec2(largeur(v), hauteur(v));
         let (w, h) = ((taille.x * ppp).ceil() as usize, (taille.y * ppp).ceil() as usize);
         let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, taille)), ..Default::default() };
         raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);

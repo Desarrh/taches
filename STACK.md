@@ -59,7 +59,7 @@ Fond uni par défaut (comme la maquette) ; une image se choisit dans Réglages �
 
 ## 6. Fonctionnalités
 
-Testé par `cargo test --release` (44 tests : saisie naturelle, sons, règles du modèle, pomodoro, annulation, rendu complet sans fenêtre de 300 tâches dans toutes les vues). Vérifié par capture invisible : Ma journée, détail avec étapes une à une et aperçu de saisie, suggestions, Planifié.
+Testé par `cargo test --release` (46 tests : saisie naturelle, sons, règles du modèle, pomodoro, annulation, rendu complet sans fenêtre de 300 tâches dans toutes les vues). Vérifié par capture invisible : Ma journée, détail avec étapes une à une et aperçu de saisie, suggestions, Planifié.
 
 Mesures (i9-9900K, release) :
 - exe 6,6 Mo ;
@@ -69,6 +69,8 @@ Mesures (i9-9900K, release) :
 - saisie naturelle : 2,7 µs par appel ; génération d'un son : 0,1 à 1,1 ms.
 
 **v0.4.0 (même méthode, test-data/taches.json, 3 essais, médiane)** : démarrage 105 ms (167 ms en 0.3.1) ; CPU au repos 0 ms sur 20 s (0) ; RAM privée 18,9 Mo (17,7 Mo) ; exe 9,99 Mo (7,13 Mo : décodage d'images du fond). Widget affiché (vraie fenêtre hors écran) : minuteur en pause 8 M cycles sur 20 s, RAM 23,8 Mo ; minuteur en marche 470 M cycles sur 20 s (≈ 16 ms de CPU, une image par seconde, fenêtre de test principale comprise), RAM 25,8 Mo.
+
+**v0.5.0 (socle v0.3.0)** : police, taille du texte, densité, coins, profil Nuit, thèmes (onglet Apparence sur deux colonnes, Ctrl+K). Liste, rail, colonnes et volets suivent taille du texte (≥ 1) et densité ; rayons × coins / 14 (`cr`). Le widget suit la taille du texte (positions × échelle, polices remises à l'échelle dans son contexte seulement quand elle change) et les coins. Raccourcis du widget saisis avec l'éditeur du socle (conflits signalés). Sans personnalisation, capture identique pixel pour pixel à la 0.4.4. Mesures (6 essais alternés, machine chargée) : démarrage 300 ms contre 320 ms (0.4.4) ; CPU au repos 0 ms / 20 s ; RAM 19,9 Mo (inchangée) ; exe 10,4 Mo (+0,26 Mo).
 
 **Pomodoro (v0.2.0)** : onglet dédié (Ctrl+0) avec le temps restant en grand dans un anneau qui se remplit (accent pour le travail, vert doux pour les pauses), phase et rang (« Travail 2/4 »), Démarrer / Pause / Reprendre (Espace), Passer, Réinitialiser. Un seul minuteur pour l'onglet, la barre de titre, la barre latérale et l'info-bulle de l'icône. Sans tâche, c'est une session libre (`free_spent`, compté à part) ; le sélecteur, ou un glisser d'une tâche sur « Pomodoro », l'attache à une tâche (`spent`). Le travail entamé est compté quand on passe ou réinitialise. L'anneau se redessine à 30 i/s seulement quand le minuteur tourne et que l'onglet est affiché ; en pause, aucun réveil.
 

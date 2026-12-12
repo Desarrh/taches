@@ -193,6 +193,9 @@ impl App {
         let mut hab = Habillage::new(ctx, theme::identite::TACHES, data.settings.apparence.clone(), theme::system_dark(ctx));
         if socle::testmode::enabled() {
             hab.set_dossier_cache("TachesTest"); // règle n° 0 : pas le cache de la vraie appli
+            let d = std::env::temp_dir().join("TachesTest");
+            hab.set_dossier_socle(d.join("Socle"));
+            hab.set_fichier_centre(d.join("niveau-ecran.txt"));
         }
         // ancien réglage de thème (bouton soleil / lune) : converti une fois
         if let Some(d) = data.settings.sombre.take() {
@@ -468,6 +471,8 @@ impl App {
             phase: format!("{} {rank}/{every} · {suite}", Self::phase_name(phase)),
             progres: 1.0 - left.as_secs_f32() / len.as_secs_f32().max(1.0),
             boutons: [jeu.to_string(), if active { tr!("Passer").to_string() } else { String::new() }, fin.to_string()],
+            echelle: self.hab.apparence.taille_texte,
+            rayon: f32::from(self.hab.arrondi()),
         }
     }
 
@@ -646,6 +651,11 @@ impl App {
     pub fn essai(&mut self) {
         if !socle::testmode::enabled() {
             return;
+        }
+        // `TACHES_REGLAGES=1` (Apparence) ou `2` (Widget) : réglages ouverts sur cet onglet
+        if let Some(t) = std::env::var("TACHES_REGLAGES").ok().and_then(|t| t.parse().ok()) {
+            self.settings_open = true;
+            self.settings_tab = t;
         }
         match std::env::var("TACHES_ESSAI").as_deref() {
             Ok("detail") => {

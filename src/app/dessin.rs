@@ -6,6 +6,7 @@ use super::*;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Align, Align2, CornerRadius, FontId, Frame, Id, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 use socle::icons::{self, Look};
+use socle::ui::raccourcis::{Entree, Raccourci};
 
 const RAIL: f32 = 212.0;
 const DETAIL: f32 = 330.0;
@@ -21,8 +22,13 @@ fn fb(s: f32) -> FontId {
 fn fd(s: f32) -> FontId {
     FontId::new(s, theme::display())
 }
+/// Facteur des rayons (coins choisis dans Apparence / 14, le rayon de l'identité TACHES) ; mis à
+/// jour à chaque image, 1 sans personnalisation.
+static COINS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+
 fn cr(r: f32) -> CornerRadius {
-    CornerRadius::same(r as u8)
+    let k = f32::from_bits(COINS.load(std::sync::atomic::Ordering::Relaxed));
+    CornerRadius::same((r * k).round().clamp(0.0, 255.0) as u8)
 }
 
 fn texte(ui: &Ui, pos: Pos2, al: Align2, s: &str, font: FontId, c: Color32) -> Rect {
@@ -106,9 +112,21 @@ pub(super) fn rang(g: &str) -> u8 {
 }
 
 impl App {
+    /// Taille du texte (au moins 1 : les positions suivent un texte agrandi, jamais rétréci).
+    fn k(&self) -> f32 {
+        self.hab.apparence.taille_texte.max(1.0)
+    }
+
+    /// Hauteur d'une ligne de tâche : 29 points × densité × taille du texte.
+    fn ligne(&self) -> f32 {
+        (LIGNE * self.hab.densite() * self.k()).round()
+    }
+
     pub fn frame(&mut self, root: &mut Ui) {
         let ctx = root.ctx().clone();
         self.hab.debut(&ctx);
+        COINS.store((f32::from(self.hab.arrondi()) / f32::from(theme::identite::TACHES.perso.arrondi)).to_bits(), std::sync::atomic::Ordering::Relaxed);
+        let k = self.k();
         let p = *self.hab.palette();
         if p != self.pal {
             self.pal = p;
@@ -146,15 +164,15 @@ impl App {
         // une seule surface de verre (toute la fenêtre) quand il y a une image de fond
         self.hab.marquer(&ctx, ctx.content_rect(), 0.0);
 
-        egui::Panel::bottom("etat").exact_size(ETAT).resizable(false).show_separator_line(false).frame(Frame::NONE.fill(pal.chrome).inner_margin(Margin::symmetric(16, 0))).show(root, |ui| {
+        egui::Panel::bottom("etat").exact_size((ETAT * k).round()).resizable(false).show_separator_line(false).frame(Frame::NONE.fill(pal.chrome).inner_margin(Margin::symmetric(16, 0))).show(root, |ui| {
             self.barre_etat(ui);
         });
-        egui::Panel::left("barre").exact_size(RAIL).resizable(false).show_separator_line(false).frame(Frame::NONE.fill(pal.side)).show(root, |ui| {
+        egui::Panel::left("barre").exact_size((RAIL * k).round()).resizable(false).show_separator_line(false).frame(Frame::NONE.fill(pal.side)).show(root, |ui| {
             self.rail(ui, &mut acts);
         });
         let side_open = self.suggest_open && self.view == View::MyDay;
         if side_open || self.sel.is_some() {
-            egui::Panel::right("detail").exact_size(DETAIL).resizable(false).show_separator_line(false).frame(Frame::NONE.fill(pal.surface)).show(root, |ui| {
+            egui::Panel::right("detail").exact_size((DETAIL * k).round()).resizable(false).show_separator_line(false).frame(Frame::NONE.fill(pal.surface)).show(root, |ui| {
                 let r = ui.max_rect();
                 trait_v(ui, r.left(), r.top(), r.bottom(), pal.border);
                 if side_open {
@@ -266,11 +284,13 @@ impl App {
         }
 
         // vues
-        let mut y = rail.top() + 70.0;
+        // pas des lignes du rail : 32 points × densité × taille du texte
+        let pas = (32.0 * self.hab.densite() * self.k()).round();
+        let mut y = rail.top() + 70.0 * self.k();
         let vues = [(View::MyDay, Icon::Sun, tr!("Ma journée")), (View::Important, Icon::Star, tr!("Important")), (View::Planned, Icon::Clock, tr!("Planifié")), (View::List(DEFAULT_LIST), Icon::Home, "")];
         for (v, ic, nom) in vues {
             let nom = if nom.is_empty() { self.data.list_name(DEFAULT_LIST).to_string() } else { nom.to_string() };
-            let r = Rect::from_min_max(pos2(rail.left() + 8.0, y - 15.0), pos2(rail.right() - 8.0, y + 15.0));
+            let r = Rect::from_min_max(pos2(rail.left() + 8.0, y - pas / 2.0 + 1.0), pos2(rail.right() - 8.0, y + pas / 2.0 - 1.0));
             let resp = ui.interact(r, Id::unique(("vue", format!("{v:?}"))), Sense::click());
             let depot = resp.dnd_hover_payload::<DragTask>().is_some();
             self.ligne_rail(ui, r, &resp, self.view == v || depot, Some(ic), &nom, self.count(v));
@@ -280,7 +300,7 @@ impl App {
             if let Some(d) = resp.dnd_release_payload::<DragTask>() {
                 self.drop_on(v, d.0);
             }
-            y += 32.0;
+            y += pas;
         }
         y += 12.0;
         texte(ui, pos2(x0, y), Align2::LEFT_CENTER, &tr!("Listes").to_uppercase(), fb(11.0), p.muted);
@@ -295,7 +315,7 @@ impl App {
             ui.spacing_mut().item_spacing.y = 0.0;
             let w = ui.available_width();
             for (id, name, icon) in lists {
-                let (row, resp) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click_and_drag());
+                let (row, resp) = ui.allocate_exact_size(vec2(w, pas - 2.0), Sense::click_and_drag());
                 let r = Rect::from_min_max(pos2(row.left() + 8.0, row.top()), pos2(row.right() - 8.0, row.bottom()));
                 if let Some((rid, text)) = &mut self.rename {
                     if *rid == id {
@@ -343,7 +363,7 @@ impl App {
                 self.list_menu(&resp, id);
             }
             ui.add_space(4.0);
-            let (row, resp) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click());
+            let (row, resp) = ui.allocate_exact_size(vec2(w, pas - 2.0), Sense::click());
             let c = if resp.hovered() { p.text } else { p.muted };
             let y = row.center().y;
             icone(ui, pos2(row.left() + 22.0, y), 14.0, Icon::Plus, c);
@@ -389,7 +409,7 @@ impl App {
         let y = r.center().y;
         if sel {
             ui.painter().rect_filled(r, cr(5.0), p.sel_bg);
-            ui.painter().rect_filled(Rect::from_min_size(pos2(r.left(), r.top() + 7.0), vec2(3.0, 16.0)), cr(1.0), p.accent);
+            ui.painter().rect_filled(Rect::from_center_size(pos2(r.left() + 1.5, r.center().y), vec2(3.0, 16.0)), cr(1.0), p.accent);
         } else if resp.hovered() {
             ui.painter().rect_filled(r, cr(5.0), p.hover_bg);
         }
@@ -462,7 +482,8 @@ impl App {
         }
         let date = long_date(self.today);
         let dr = texte(ui, pos2(mx1, main.top() + 46.0), Align2::RIGHT_CENTER, &date, f(13.0), p.muted);
-        texte_max(ui, pos2(titre.right() + 18.0, main.top() + 46.0), Align2::LEFT_CENTER, &sous, f(13.0), p.muted, dr.left() - titre.right() - 60.0);
+        let place = if self.view == View::MyDay { 60.0 } else { 36.0 };
+        texte_max(ui, pos2(titre.right() + 18.0, main.top() + 46.0), Align2::LEFT_CENTER, &sous, f(13.0), p.muted, dr.left() - titre.right() - place);
         if self.view == View::MyDay {
             let r = Rect::from_center_size(pos2(dr.left() - 18.0, main.top() + 46.0), vec2(24.0, 24.0));
             let c = if self.suggest_open { p.accent } else { p.muted };
@@ -480,10 +501,11 @@ impl App {
         }
 
         // colonnes
-        let c_titre = mx0 + 30.0;
-        let c_liste = mx1 - 262.0;
-        let c_ech = mx1 - 150.0;
-        let c_rap = mx1 - 34.0;
+        let k = self.k();
+        let c_titre = mx0 + 30.0 * k;
+        let c_liste = mx1 - 262.0 * k;
+        let c_ech = mx1 - 150.0 * k;
+        let c_rap = mx1 - 34.0 * k;
         let avec_liste = !matches!(self.view, View::List(_));
         y += 26.0;
         let mut cols = vec![(c_titre, tr!("Tâche"), Align2::LEFT_CENTER), (c_ech, tr!("Échéance"), Align2::LEFT_CENTER), (c_rap, tr!("Rappel"), Align2::RIGHT_CENTER)];
@@ -665,7 +687,7 @@ impl App {
         let Some(t) = self.data.get(id).cloned() else { return };
         let p = self.pal;
         let today = self.today;
-        let (row, r) = ui.allocate_exact_size(vec2(ui.available_width(), LIGNE), Sense::click_and_drag());
+        let (row, r) = ui.allocate_exact_size(vec2(ui.available_width(), self.ligne()), Sense::click_and_drag());
         let sel = self.sel == Some(id);
         let drop_here = matches!(self.view, View::List(_)) && r.dnd_hover_payload::<DragTask>().is_some_and(|d| d.0 != id);
         if sel {
@@ -957,6 +979,7 @@ impl App {
             ui.spacing_mut().item_spacing.y = 0.0;
             let w = ui.available_width();
             ui.add_space(14.0);
+            let k = self.k();
             // titre : coche, texte sur deux lignes au besoin, étoile
             {
                 let t = &self.data.tasks[ix];
@@ -977,7 +1000,7 @@ impl App {
                 }
                 let t = &mut self.data.tasks[ix];
                 let mut title = t.title.clone();
-                let tr_ = Rect::from_min_max(pos2(dx0 + 28.0, top + 4.0), pos2(dx1 - 22.0, top + 60.0));
+                let tr_ = Rect::from_min_max(pos2(dx0 + 28.0, top + 4.0), pos2(dx1 - 22.0, top + 60.0 * k));
                 let resp = ui.place(tr_, egui::TextEdit::multiline(&mut title).id(Id::unique("d-titre")).desired_rows(1).desired_width(tr_.width()).font(fb(18.0)).frame(Frame::NONE).margin(Margin::ZERO).text_color(if done { p.muted } else { p.text }));
                 if self.focus_title {
                     resp.request_focus();
@@ -991,7 +1014,7 @@ impl App {
                     t.title = title;
                     changed = true;
                 }
-                let bas = resp.rect.bottom().max(top + 28.0);
+                let bas = resp.rect.bottom().max(top + 28.0 * k);
                 ui.allocate_space(vec2(w, bas - top - 4.0));
             }
             // liste (menu) · créée le…
@@ -999,7 +1022,7 @@ impl App {
                 let t = &self.data.tasks[ix];
                 let liste = self.data.list_name(t.list).to_string();
                 let cree = tr!("créée {d}", d = nlp::describe(t.created.date(), None, today));
-                let (r, _) = ui.allocate_exact_size(vec2(w, 18.0), Sense::hover());
+                let (r, _) = ui.allocate_exact_size(vec2(w, 18.0 * k), Sense::hover());
                 let lr = texte(ui, pos2(dx0 + 28.0, r.center().y), Align2::LEFT_CENTER, &liste, f(12.0), p.muted);
                 texte(ui, pos2(lr.right(), r.center().y), Align2::LEFT_CENTER, &format!(" · {cree}"), f(12.0), p.muted);
                 let lresp = ui.interact(lr.expand(3.0), Id::unique("d-liste"), Sense::click());
@@ -1359,7 +1382,10 @@ impl App {
         let mut s = self.data.settings.clone();
         let mut onglet = self.settings_tab;
         let mut coin = false;
-        let m = socle::ui::modal(ctx, "reglages", &p, 560.0, 60.0, |ui| {
+        // Apparence sur deux colonnes (une seule dépasserait la fenêtre)
+        let k = self.k();
+        let large = if onglet == 1 { 780.0 } else { 560.0 } * k;
+        let m = socle::ui::modal(ctx, "reglages", &p, large, 60.0, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(tr!("Réglages")).font(fb(18.0)).color(p.text));
                 ui.add_space(16.0);
@@ -1368,7 +1394,18 @@ impl App {
             ui.add_space(10.0);
             egui::ScrollArea::vertical().max_height(ctx.content_rect().height() - 200.0).auto_shrink([false, true]).show(ui, |ui| match onglet {
                 1 => {
-                    self.hab.reglages(ui);
+                    ui.horizontal_top(|ui| {
+                        let l = (ui.available_width() - 24.0) / 2.0;
+                        ui.vertical(|ui| {
+                            ui.set_width(l);
+                            self.hab.reglages_fond(ui);
+                        });
+                        ui.separator();
+                        ui.vertical(|ui| {
+                            ui.set_width(l);
+                            self.hab.reglages_perso(ui);
+                        });
+                    });
                 }
                 2 => {
                     ui.checkbox(&mut s.widget, tr!("Widget du pomodoro"));
@@ -1377,20 +1414,29 @@ impl App {
                         ui.label(tr!("Opacité"));
                         ui.add(egui::Slider::new(&mut s.widget_fond, 0.0..=1.0).custom_formatter(|x, _| format!("{:.0} %", x * 100.0)));
                         ui.end_row();
-                        for (i, (label, k)) in [(tr!("Afficher / masquer"), &mut s.widget_touche), (tr!("Déplacer, cliquer"), &mut s.widget_touche_main)].into_iter().enumerate() {
-                            ui.label(label);
-                            ui.horizontal(|ui| {
-                                let ok = k.trim().is_empty() || widget::touche(k).is_some();
-                                ui.add(egui::TextEdit::singleline(k).desired_width(140.0).text_color(if ok { p.text } else { p.del }));
-                                if !ok {
-                                    ui.colored_label(p.del, tr!("invalide"));
-                                } else if self.touche_prise[i] {
-                                    ui.colored_label(p.del, tr!("déjà pris"));
-                                }
-                            });
-                            ui.end_row();
-                        }
                     });
+                    ui.add_space(6.0);
+                    // Raccourcis globaux du widget : éditeur du socle (capture des touches, conflits).
+                    // Un raccourci que l'éditeur ne sait pas écrire (Win+…) reste tel quel tant qu'on n'y touche pas.
+                    let mut liste = [(&s.widget_touche, "montrer", tr!("Afficher / masquer"), "Ctrl+Alt+T"), (&s.widget_touche_main, "main", tr!("Déplacer, cliquer"), "Ctrl+Alt+W")]
+                        .map(|(k, id, nom, defaut)| {
+                            let mut e = Entree::new(id, nom, Raccourci::lire(defaut));
+                            e.raccourci = Raccourci::lire(k);
+                            e
+                        });
+                    if let Some(i) = socle::ui::raccourcis::editeur(ui, &p, Id::unique("taches-rac"), "Tâches", &mut liste) {
+                        let t = liste[i].raccourci.map(|r| r.texte()).unwrap_or_default();
+                        if t.is_empty() || widget::touche(&t).is_some() {
+                            *(if i == 0 { &mut s.widget_touche } else { &mut s.widget_touche_main }) = t;
+                        } else {
+                            self.toasts.error(tr!("{k} : il faut Ctrl ou Alt et une lettre, un chiffre ou F1 à F24", k = socle::i18n::keys(&t)));
+                        }
+                    }
+                    for (i, e) in liste.iter().enumerate() {
+                        if self.touche_prise[i] {
+                            ui.colored_label(p.del, format!("{} : {}", e.nom, tr!("déjà pris")));
+                        }
+                    }
                     ui.add_space(6.0);
                     ui.checkbox(&mut s.widget_plein_ecran, tr!("Masquer en plein écran"));
                     ui.add_space(6.0);
