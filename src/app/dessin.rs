@@ -133,7 +133,7 @@ impl App {
             no_blink(&ctx);
         }
         let n = now();
-        self.anim.retain(|(_, t)| t.elapsed() < Duration::from_millis(700));
+        self.anim.retain(|(_, t)| super::instant().saturating_duration_since(*t) < Duration::from_millis(700));
         if !self.anim.is_empty() {
             ctx.request_repaint();
         }
@@ -702,7 +702,7 @@ impl App {
         let done = t.is_done();
         // coche, avec l'éclat quand on vient de la cocher
         let c = pos2(g.mx0 + 9.0, cy);
-        let anim = self.anim.iter().rev().find(|a| a.0 == id).map(|a| a.1.elapsed().as_secs_f32() / 0.6).filter(|k| *k < 1.0);
+        let anim = self.anim.iter().rev().find(|a| a.0 == id).map(|a| super::instant().saturating_duration_since(a.1).as_secs_f32() / 0.6).filter(|k| *k < 1.0);
         if let Some(k) = anim {
             let a = (1.0 - k) * 0.8;
             ui.painter().circle_stroke(c, 8.0 + 14.0 * k, Stroke::new(2.0, p.accent.gamma_multiply(a)));

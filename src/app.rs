@@ -49,7 +49,18 @@ fn list_icon(name: &str) -> Icon {
 const GOLD: Color32 = Color32::from_rgb(0xF2, 0xB8, 0x4B);
 
 pub fn now() -> NaiveDateTime {
+    #[cfg(feature = "capture")]
+    return crate::capture::maintenant();
+    #[cfg(not(feature = "capture"))]
     chrono::Local::now().naive_local()
+}
+
+/// Instant des animations de coche (horloge virtuelle pendant une capture de séquence).
+fn instant() -> Instant {
+    #[cfg(feature = "capture")]
+    return crate::capture::instant();
+    #[cfg(not(feature = "capture"))]
+    Instant::now()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -811,7 +822,7 @@ impl App {
                 let was = self.data.get(id).is_some_and(|t| t.is_done());
                 if let Some(s) = self.data.toggle(id, n) {
                     self.ding(s);
-                    self.anim.push((id, Instant::now()));
+                    self.anim.push((id, instant()));
                     if self.data.get(id).is_some_and(|t| t.is_done()) {
                         self.last_done = Some((id, Instant::now()));
                     }
@@ -883,7 +894,7 @@ impl App {
             Act::Step(id, i) => {
                 if let Some(s) = self.data.toggle_step(id, i, n) {
                     self.ding(s);
-                    self.anim.push((id, Instant::now()));
+                    self.anim.push((id, instant()));
                 }
                 self.touch();
             }

@@ -27,6 +27,10 @@ windows-sys = { version = "0.61.2", features = [
   "Win32_UI_HiDpi",
 ] }
 
+[features]
+# capture de séquences pour les vidéos (jamais dans l'exe publié)
+capture = []
+
 [profile.dev.package."*"]
 opt-level = 2
 

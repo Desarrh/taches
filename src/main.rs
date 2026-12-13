@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+#[cfg(feature = "capture")]
+mod capture;
 mod cli;
 mod model;
 mod nlp;
@@ -48,6 +50,9 @@ struct Runner {
     title: String,
     frames: u32,
     attente: u32,
+    /// séquence à capturer (`TACHES_SEQUENCE`, feature `capture`)
+    #[cfg(feature = "capture")]
+    seq: Option<capture::Seq>,
 }
 
 pub const ANCIEN: &str = "Taches";
@@ -87,6 +92,10 @@ impl Runner {
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return };
         let mut raw = gfx.egui.take_egui_input(&gfx.window);
         socle::testmode::prepare_input(&mut raw);
+        #[cfg(feature = "capture")]
+        if let Some(s) = self.seq.as_mut() {
+            s.entree(&mut raw, self.ctx.pixels_per_point(), app.hab.fond_actif().source.est_uni() || app.hab.calques().is_some());
+        }
         let out = self.ctx.run_ui(raw, |ui| app.frame(ui));
         gfx.egui.handle_platform_output(&gfx.window, out.platform_output);
         let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
@@ -99,6 +108,10 @@ impl Runner {
             let px: &mut [[u8; 4]] = bytemuck::cast_slice_mut(&mut buf[..]);
             let mut target = BufferMutRef::new(px, w.get() as usize, h.get() as usize);
             gfx.renderer.render(&mut target, &prims, &out.textures_delta, out.pixels_per_point);
+        }
+        #[cfg(feature = "capture")]
+        if self.seq.as_mut().is_some_and(|s| s.image(&buf, w.get(), h.get())) {
+            std::process::exit(0);
         }
         let _ = buf.present();
         self.frames += 1;
@@ -123,6 +136,10 @@ impl Runner {
             }
         }
         if self.frames < 8 && socle::testmode::enabled() && std::env::var_os("TACHES_CAPTURE").is_some() {
+            self.redraw();
+        }
+        #[cfg(feature = "capture")]
+        if self.seq.is_some() {
             self.redraw();
         }
         self.after();
@@ -414,7 +431,7 @@ fn main() {
     ctx.set_request_repaint_callback(move |info| {
         let _ = p2.send_event(UserEvent::RepaintAt(Instant::now() + info.delay));
     });
-    let mut runner = Runner { ctx, proxy, gfx: None, app: None, next_repaint: None, visible: false, start_hidden, args, title: String::new(), frames: 0, attente: 0 };
+    let mut runner = Runner { ctx, proxy, gfx: None, app: None, next_repaint: None, visible: false, start_hidden, args, title: String::new(), frames: 0, attente: 0, #[cfg(feature = "capture")] seq: capture::Seq::charger("TACHES_SEQUENCE") };
     let _ = event_loop.run_app(&mut runner);
 }
 
