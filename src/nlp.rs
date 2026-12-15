@@ -426,11 +426,10 @@ fn until_at(t: &[Tok], i: usize, today: NaiveDate, en: bool) -> Option<(usize, N
     if t[i].n != if en { "until" } else { "jusqu'au" } {
         return None;
     }
-    if en {
-        if let Some((n, Hit::Date(d))) = step_en(t, i + 1, today) {
+    if en
+        && let Some((n, Hit::Date(d))) = step_en(t, i + 1, today) {
             return Some((n + 1, d));
         }
-    }
     date_core(t, i + 1, today, true, en).map(|(n, d)| (n + 1, d))
 }
 
@@ -440,16 +439,14 @@ fn step(t: &[Tok], i: usize, now: NaiveDateTime, en: bool, rep: bool) -> Option<
     if let Some((n, r)) = step_repeat(t, i, false).or_else(|| step_repeat(t, i, en).filter(|_| en)) {
         return Some((n, Hit::Repeat(r)));
     }
-    if rep {
-        if let Some((n, d)) = until_at(t, i, now.date(), false).or_else(|| until_at(t, i, now.date(), en).filter(|_| en)) {
+    if rep
+        && let Some((n, d)) = until_at(t, i, now.date(), false).or_else(|| until_at(t, i, now.date(), en).filter(|_| en)) {
             return Some((n, Hit::Until(d)));
         }
-    }
-    if en {
-        if let Some(hit) = step_en(t, i, now.date()) {
+    if en
+        && let Some(hit) = step_en(t, i, now.date()) {
             return Some(hit);
         }
-    }
     let today = now.date();
     let w = t[i].n.as_str();
     let nx = |k: usize| t.get(i + k).map(|x| x.n.as_str());
@@ -459,29 +456,26 @@ fn step(t: &[Tok], i: usize, now: NaiveDateTime, en: bool, rep: bool) -> Option<
     if t[i].o == "!" {
         return Some((1, Hit::Important));
     }
-    if let Some(l) = t[i].o.strip_prefix('#') {
-        if !l.is_empty() && l.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
+    if let Some(l) = t[i].o.strip_prefix('#')
+        && !l.is_empty() && l.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
             return Some((1, Hit::List(l.to_string())));
         }
-    }
     // compteur : x8, 8x, 8 fois
     if let Some(n) = w.strip_prefix('x').and_then(cnt).or_else(|| w.strip_suffix('x').and_then(cnt)) {
         return Some((1, Hit::Count(n)));
     }
-    if nx(1) == Some("fois") {
-        if let Some(n) = cnt(w) {
+    if nx(1) == Some("fois")
+        && let Some(n) = cnt(w) {
             return Some((2, Hit::Count(n)));
         }
-    }
     // heures
     if let Some(h) = hm(w) {
         return Some((1, Hit::Time(h, false)));
     }
-    if w == "a" {
-        if let Some(h) = nx(1).and_then(hm) {
+    if w == "a"
+        && let Some(h) = nx(1).and_then(hm) {
             return Some((2, Hit::Time(h, false)));
         }
-    }
     let tm = |h| NaiveTime::from_hms_opt(h, 0, 0).unwrap();
     match (w, nx(1)) {
         ("midi", _) => return Some((1, Hit::Time(tm(12), false))),
@@ -939,7 +933,8 @@ mod tests {
     }
 
     /// (phrase, titre, règle, première échéance) ; « now » = mercredi 25 novembre 2026, 10 h.
-    fn phrases(en: bool, cas: &[(&str, &str, Option<(RKind, u32)>, Option<NaiveDate>)]) {
+    type Cas<'a> = (&'a str, &'a str, Option<(RKind, u32)>, Option<NaiveDate>);
+    fn phrases(en: bool, cas: &[Cas]) {
         for (s, titre, regle, due) in cas {
             let r = parse_in(s, now(), en);
             assert_eq!(r.title, *titre, "{s}");

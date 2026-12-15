@@ -107,6 +107,8 @@ pub struct Settings {
     pub widget_plein_ecran: bool,
     /// coin haut gauche en pixels ; None = coin bas droit de l'écran principal
     pub widget_pos: Option<(i32, i32)>,
+    /// recherche de mises à jour (socle)
+    pub maj: socle::ui::maj::Reglages,
 }
 
 /// Apparence de départ : le registre sur fond uni (maquette A), accent de l'appli.
@@ -127,6 +129,7 @@ impl Default for Settings {
             widget_touche_main: "Ctrl+Alt+W".into(),
             widget_plein_ecran: true,
             widget_pos: None,
+            maj: Default::default(),
         }
     }
 }
@@ -321,14 +324,13 @@ impl Data {
 
     /// Recule d'un cran un compteur (annuler un appui en trop).
     pub fn count_back(&mut self, id: u64, now: NaiveDateTime) {
-        if let Some(t) = self.get_mut(id) {
-            if t.target > 0 && t.count > 0 {
+        if let Some(t) = self.get_mut(id)
+            && t.target > 0 && t.count > 0 {
                 t.count -= 1;
                 t.done_at = None;
                 t.touched = now;
                 self.sync_series(id, now);
             }
-        }
     }
 
     /// Coche ou décoche une étape. En mode une à une, la dernière étape termine la tâche.

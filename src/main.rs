@@ -13,6 +13,7 @@ mod widget;
 
 use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
 use std::num::NonZeroU32;
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
@@ -28,7 +29,8 @@ struct Gfx {
     egui: egui_winit::State,
     _context: softbuffer::Context<Rc<Window>>,
     surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
-    renderer: EguiSoftwareRender,
+    /// partagé avec le suivi de la fenêtre (le socle redessine le fond pendant un déplacement)
+    renderer: Rc<RefCell<EguiSoftwareRender>>,
 }
 
 enum UserEvent {
@@ -37,6 +39,8 @@ enum UserEvent {
     /// arguments d'une 2e instance
     Args(Vec<String>),
     Widget(widget::Event),
+    /// Copper demande la fermeture (sur un autre fil)
+    Quitter,
 }
 
 struct Runner {
@@ -51,6 +55,11 @@ struct Runner {
     title: String,
     frames: u32,
     attente: u32,
+    started: Instant,
+    /// la mise à jour à l'essai est validée
+    confirme: bool,
+    /// prochaine recherche de mise à jour fenêtre cachée
+    maj_cache: Instant,
     /// séquence à capturer (`TACHES_SEQUENCE`, feature `capture`)
     #[cfg(feature = "capture")]
     seq: Option<capture::Seq>,
@@ -64,7 +73,7 @@ static NOM: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 /// `SOCLE_RENOMMAGE=1`). Le nom renvoyé sert à tout pendant la session.
 fn init_nom() -> &'static str {
     let force = std::env::var_os("SOCLE_RENOMMAGE").is_some_and(|v| v == "1");
-    *NOM.get_or_init(|| if !socle::testmode::enabled() || force { socle::instance::renommage(ANCIEN, NOUVEAU) } else { NOUVEAU })
+    NOM.get_or_init(|| if !socle::testmode::enabled() || force { socle::instance::renommage(ANCIEN, NOUVEAU) } else { NOUVEAU })
 }
 
 /// Nom du dossier et de l'instance : Tasks (Taches si l'ancien tourne encore ou si la copie a échoué).
@@ -97,7 +106,7 @@ impl Runner {
         if let Some(s) = self.seq.as_mut() {
             s.entree(&mut raw, self.ctx.pixels_per_point(), app.hab.fond_actif().source.est_uni() || app.hab.calques().is_some());
         }
-        let out = self.ctx.run_ui(raw, |ui| app.frame(ui));
+        let mut out = self.ctx.run_ui(raw, |ui| app.frame(ui));
         gfx.egui.handle_platform_output(&gfx.window, out.platform_output);
         let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
         if gfx.surface.resize(w, h).is_err() {
@@ -108,14 +117,16 @@ impl Runner {
         {
             let px: &mut [[u8; 4]] = bytemuck::cast_slice_mut(&mut buf[..]);
             let mut target = BufferMutRef::new(px, w.get() as usize, h.get() as usize);
-            gfx.renderer.render(&mut target, &prims, &out.textures_delta, out.pixels_per_point);
+            gfx.renderer.borrow_mut().render(&mut target, &prims, &out.textures_delta, out.pixels_per_point);
         }
+        out.textures_delta.clear(); // appliquées par le rendu ci-dessus
         #[cfg(feature = "capture")]
         if self.seq.as_mut().is_some_and(|s| s.image(&buf, w.get(), h.get())) {
             std::process::exit(0);
         }
         let _ = buf.present();
         self.frames += 1;
+        confirmer(&mut self.confirme); // première image affichée : la mise à jour à l'essai est validée
         // le fond d'image se prépare sur un thread : la capture l'attend (2 s au plus)
         let pret = app.hab.fond_actif().source.est_uni() || app.hab.calques().is_some() || self.attente > 120;
         if self.frames == 8 && !pret {
@@ -124,8 +135,8 @@ impl Runner {
             std::thread::sleep(std::time::Duration::from_millis(16));
         }
         // essais : `TACHES_CAPTURE=fichier.png` avec le mode test → capture PrintWindow puis sortie
-        if self.frames == 8 && socle::testmode::enabled() {
-            if let (Some(out), Some(g)) = (std::env::var_os("TACHES_CAPTURE"), &self.gfx) {
+        if self.frames == 8 && socle::testmode::enabled()
+            && let (Some(out), Some(g)) = (std::env::var_os("TACHES_CAPTURE"), &self.gfx) {
                 if let Some((w, h, px)) = socle::testmode::capture(hwnd_of(&g.window)) {
                     // seulement la zone cliente (sans le cadre de la fenêtre)
                     let (cx, cy, cw, ch) = client_dans_fenetre(hwnd_of(&g.window)).unwrap_or((0, 0, w, h));
@@ -135,7 +146,6 @@ impl Runner {
                 }
                 std::process::exit(0);
             }
-        }
         if self.frames < 8 && socle::testmode::enabled() && std::env::var_os("TACHES_CAPTURE").is_some() {
             self.redraw();
         }
@@ -144,6 +154,21 @@ impl Runner {
             self.redraw();
         }
         self.after();
+    }
+
+    /// Fenêtre cachée (zone de notification) : la recherche quotidienne et le menu doivent vivre
+    /// aussi. Au plus une fois par heure, et à chaque réponse d'une recherche.
+    fn maj_en_cache(&mut self) {
+        if self.visible {
+            return;
+        }
+        if let Some(a) = self.app.as_mut() {
+            a.maj_debut(&self.ctx);
+        }
+        // démarrage caché (`--demarrage`) : aucune image n'est dessinée, mais l'appli tourne
+        if self.app.is_some() && self.started.elapsed() > std::time::Duration::from_secs(3) {
+            confirmer(&mut self.confirme);
+        }
     }
 
     /// Applique ce que l'app a demandé (cacher, quitter, titre).
@@ -156,12 +181,11 @@ impl Runner {
         if out.hide {
             self.hide();
         }
-        if let (Some(g), Some(a)) = (&self.gfx, &self.app) {
-            if a.title != self.title {
+        if let (Some(g), Some(a)) = (&self.gfx, &self.app)
+            && a.title != self.title {
                 self.title = a.title.clone();
                 g.window.set_title(&self.title);
             }
-        }
     }
 
     fn quit(&mut self) {
@@ -231,9 +255,21 @@ impl ApplicationHandler<UserEvent> for Runner {
         let context = softbuffer::Context::new(window.clone()).expect("softbuffer");
         let surface = softbuffer::Surface::new(&context, window.clone()).expect("surface");
         let egui = egui_winit::State::new(self.ctx.clone(), egui::ViewportId::ROOT, &*window, Some(window.scale_factor() as f32), None, Some(8192));
-        let renderer = EguiSoftwareRender::new(ColorFieldOrder::Bgra);
+        let renderer = Rc::new(RefCell::new(EguiSoftwareRender::new(ColorFieldOrder::Bgra)));
+        // essais : `TACHES_BUREAU=image.png` impose ce fond d'écran au fond « Windows » (le vrai n'est jamais lu)
+        if let (true, Some(img)) = (test, std::env::var_os("TACHES_BUREAU")) {
+            use socle::theme::bureau::{Ajustement, Bureau, EcranBureau, RectI};
+            socle::theme::bureau::imposer(Some(Bureau { ecrans: vec![EcranBureau { rect: RectI::new(0, 0, 1920, 1080), image: Some(PathBuf::from(img)) }], mode: Ajustement::Remplir, couleur: 0x20_20_20 }));
+        }
         let mut a = app::App::new(&self.ctx, data_path());
         a.hab.set_fenetre(hwnd_of(&window)); // fond « Windows » calé sur le bureau
+        // déplacement fluide : le socle redessine le fond avant que la fenêtre bouge
+        let r = renderer.clone();
+        a.hab.suivre(move |px, w, h| {
+            if let Ok(mut r) = r.try_borrow_mut() {
+                r.blit_canvas_to_buffer(&mut BufferMutRef::new(bytemuck::cast_slice_mut(px), w, h));
+            }
+        });
         let p = self.proxy.clone();
         a.widget_sink = Some(Box::new(move |e| {
             let _ = p.send_event(UserEvent::Widget(e));
@@ -248,13 +284,12 @@ impl ApplicationHandler<UserEvent> for Runner {
         a.on_args(&std::mem::take(&mut self.args));
         a.essai();
         // essais : `TACHES_WIDGET_CAPTURE=fichier.png` rend le widget sans fenêtre, sur une image
-        if test {
-            if let Some(out) = std::env::var_os("TACHES_WIDGET_CAPTURE") {
+        if test
+            && let Some(out) = std::env::var_os("TACHES_WIDGET_CAPTURE") {
                 let fond = std::env::var_os("TACHES_WIDGET_FOND").map(PathBuf::from);
                 a.capture_widget(std::path::Path::new(&out), fond.as_deref());
                 std::process::exit(0);
             }
-        }
         self.app = Some(a);
         self.gfx = Some(Gfx { window, egui, _context: context, surface, renderer });
         if test || !self.start_hidden {
@@ -287,6 +322,7 @@ impl ApplicationHandler<UserEvent> for Runner {
         match ev {
             UserEvent::RepaintAt(t) => {
                 if t <= Instant::now() {
+                    self.maj_en_cache(); // réponse d'une recherche pendant que la fenêtre est cachée
                     self.redraw();
                 } else {
                     self.next_repaint = Some(self.next_repaint.map_or(t, |n| n.min(t)));
@@ -312,8 +348,14 @@ impl ApplicationHandler<UserEvent> for Runner {
                     }
                     self.redraw();
                 }
+                tray::Event::Maj => {
+                    if let Some(a) = self.app.as_ref() {
+                        a.maj.installer(&self.ctx);
+                    }
+                }
                 tray::Event::Quit => self.quit(),
             },
+            UserEvent::Quitter => self.quit(),
             UserEvent::Widget(e) => {
                 if let Some(a) = self.app.as_mut() {
                     a.on_widget(e);
@@ -336,6 +378,18 @@ impl ApplicationHandler<UserEvent> for Runner {
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         // logique de fond (rappels, pomodoro, jour suivant, enregistrement) même fenêtre cachée
         let mut next = self.next_repaint;
+        if !self.visible && Instant::now() >= self.maj_cache {
+            self.maj_cache = Instant::now() + std::time::Duration::from_secs(3600);
+            self.maj_en_cache();
+        }
+        if !self.visible {
+            // réveil toutes les heures, pour que la recherche quotidienne parte même sans autre évènement
+            let t = if self.confirme { self.maj_cache } else { self.started + std::time::Duration::from_secs(4) }; // démarrage caché : essai validé après 4 s
+            next = Some(next.map_or(t, |n| n.min(t)));
+            if !self.confirme && Instant::now() >= t {
+                self.maj_en_cache();
+            }
+        }
         if let Some(a) = self.app.as_mut() {
             let (changed, wake) = a.tick();
             if changed && self.visible {
@@ -347,12 +401,11 @@ impl ApplicationHandler<UserEvent> for Runner {
             }
         }
         self.after();
-        if let Some(t) = self.next_repaint {
-            if t <= Instant::now() {
+        if let Some(t) = self.next_repaint
+            && t <= Instant::now() {
                 self.next_repaint = None;
                 self.redraw();
             }
-        }
         match next {
             Some(t) if t > Instant::now() => el.set_control_flow(ControlFlow::WaitUntil(t)),
             Some(_) => el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + std::time::Duration::from_millis(16))),
@@ -365,6 +418,17 @@ impl ApplicationHandler<UserEvent> for Runner {
             a.flush();
         }
         tray::stop();
+    }
+}
+
+/// La version installée par une mise à jour tourne : fin de l'essai, copies de l'exe remises
+/// au même contenu (Tasks.exe et Taches.exe). Une seule fois ; sans effet hors essai.
+fn confirmer(fait: &mut bool) {
+    if !*fait {
+        *fait = true;
+        if socle::update::confirm_started() {
+            socle::update::accorder_copies(&["Tasks.exe", "Taches.exe"]);
+        }
     }
 }
 
@@ -390,10 +454,19 @@ fn window_icon() -> Option<winit::window::Icon> {
     winit::window::Icon::from_rgba(img.into_raw(), w, h).ok()
 }
 
+/// Dépôt et noms de l'exe pour la mise à jour (le zip contient `Tasks.exe`).
+pub fn updater() -> socle::update::Updater {
+    socle::update::Updater { repo: "Desarrh/tasks", current: env!("CARGO_PKG_VERSION"), asset_suffix: "windows-x64.zip", exe_name: Some("Tasks.exe") }
+}
+
 fn main() {
+    // une version à l'essai qui plante est remplacée tout de suite par l'ancienne
+    socle::update::rollback_on_panic();
     init_nom();
     socle::crash::install(nom(), env!("CARGO_PKG_VERSION"));
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    socle::update::cleanup_old();
+    // sans --apres-maj ni --retour-maj
+    let args: Vec<String> = socle::update::arguments();
     let test = socle::testmode::enabled();
     if test {
         sound::MUTE.store(true, std::sync::atomic::Ordering::Relaxed); // règle n° 0 : aucun son
@@ -416,8 +489,19 @@ fn main() {
             socle::instance::Start::Alone => {}
         }
     }
+    // à l'essai : trois démarrages sans première image et l'ancienne version revient
+    if socle::update::startup() == socle::update::Startup::RolledBack {
+        return;
+    }
     let event_loop = EventLoop::<UserEvent>::with_user_event().build().expect("boucle d’événements");
     let proxy = event_loop.create_proxy();
+    if !test {
+        // Copper : fermeture demandée sur un autre fil ; enregistre et quitte sans question
+        let p = proxy.clone();
+        socle::copper::ecouter(move || {
+            let _ = p.send_event(UserEvent::Quitter);
+        });
+    }
     if let Some(i) = instance {
         let p = proxy.clone();
         i.listen(move |a| {
@@ -435,7 +519,7 @@ fn main() {
     ctx.set_request_repaint_callback(move |info| {
         let _ = p2.send_event(UserEvent::RepaintAt(Instant::now() + info.delay));
     });
-    let mut runner = Runner { ctx, proxy, gfx: None, app: None, next_repaint: None, visible: false, start_hidden, args, title: String::new(), frames: 0, attente: 0, #[cfg(feature = "capture")] seq: capture::Seq::charger("TACHES_SEQUENCE") };
+    let mut runner = Runner { ctx, proxy, gfx: None, app: None, next_repaint: None, visible: false, start_hidden, args, title: String::new(), frames: 0, attente: 0, started: Instant::now(), confirme: false, maj_cache: Instant::now(), #[cfg(feature = "capture")] seq: capture::Seq::charger("TACHES_SEQUENCE") };
     let _ = event_loop.run_app(&mut runner);
 }
 
@@ -457,5 +541,68 @@ mod tests_renommage {
         assert_eq!(std::fs::read(local.join("Tasks").join("fonds").join("f.bin")).unwrap(), b"f");
         assert!(roam.join("Taches.migre").is_dir() && local.join("Taches.migre").is_dir() && !roam.join("Taches").exists());
         let _ = std::fs::remove_dir_all(&t);
+    }
+}
+
+/// Essai d'une vraie mise à jour (`cargo test -- --ignored essai_maj`), à lancer après la
+/// publication d'une version : tout se passe dans un dossier temporaire, sans fenêtre visible, et
+/// la copie de l'utilisateur n'est pas touchée.
+#[cfg(test)]
+mod essai_maj {
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    /// Étape 2, dans la copie de l'exe de test : se fait passer pour la 0.0.1 et se remplace par la
+    /// version publiée. Sans effet quand elle n'est pas lancée par l'étape 1.
+    #[test]
+    #[ignore]
+    fn essai_maj_etape() {
+        if std::env::var_os("TACHES_ESSAI_MAJ").is_none() {
+            return;
+        }
+        let u = socle::update::Updater { current: "0.0.1", ..super::updater() };
+        let r = u.check().expect("recherche").expect("une version publiée");
+        u.install(&r, &|_| {}).expect("installation");
+    }
+
+    fn sha256(exe: &std::path::Path) -> String {
+        let o = Command::new("certutil").args(["-hashfile"]).arg(exe).arg("SHA256").output().expect("certutil");
+        String::from_utf8_lossy(&o.stdout).lines().nth(1).unwrap_or("").replace(' ', "").to_lowercase()
+    }
+
+    /// Étape 1 : copie l'exe de test sous le nom de l'appli, le lance sur l'étape 2, vérifie
+    /// l'empreinte (`TACHES_SHA` : celle de l'exe publié), puis lance le résultat dix secondes.
+    #[test]
+    #[ignore]
+    fn essai_maj_reelle() {
+        let dir = std::env::temp_dir().join(format!("tasks-essai-maj-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("profil")).unwrap();
+        let exe = dir.join("Tasks.exe");
+        std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+        let profil = dir.join("profil");
+        let env = |c: &mut Command| {
+            c.env("SOCLE_TEST", "1").env("APPDATA", &profil).env("LOCALAPPDATA", &profil).env("TACHES_DIR", profil.join("donnees"));
+        };
+        let mut c = Command::new(&exe);
+        c.args(["--exact", "essai_maj::essai_maj_etape", "--ignored", "--nocapture", "--test-threads=1"]).env("TACHES_ESSAI_MAJ", "1");
+        env(&mut c);
+        assert!(c.status().unwrap().success(), "étape 2 en échec");
+        let empreinte = sha256(&exe);
+        eprintln!("empreinte de l'exe obtenu : {empreinte}");
+        if let Ok(attendue) = std::env::var("TACHES_SHA") {
+            assert_eq!(empreinte, attendue.to_lowercase(), "l'exe obtenu n'est pas celui publié");
+        }
+        let mut c = Command::new(&exe);
+        env(&mut c);
+        let mut enfant = c.stdin(Stdio::null()).spawn().expect("lancement");
+        std::thread::sleep(Duration::from_secs(10));
+        let tourne = enfant.try_wait().unwrap().is_none();
+        let temoin = dir.join("Tasks.exe.essai").exists();
+        let _ = enfant.kill(); // le processus lancé ici, par son handle
+        let _ = enfant.wait();
+        assert!(tourne, "la nouvelle version s'est arrêtée");
+        assert!(!temoin, "le témoin d'essai est resté");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

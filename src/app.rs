@@ -143,6 +143,10 @@ pub struct App {
     touche_prise: [bool; 2],
     widget_config_envoyee: widget::Config,
     pub data: Data,
+    /// mise à jour : recherche, bloc des réglages, pastille, bandeau (socle)
+    pub maj: socle::ui::maj::MiseAJour,
+    /// tenu tant qu'un pomodoro tourne : Copper ne ferme pas l'appli pendant ce temps
+    occupe: Option<socle::copper::Occupe>,
     path: PathBuf,
     pub toasts: socle::ui::Toasts,
     pub out: Out,
@@ -218,12 +222,11 @@ impl App {
             hab.set_dossier_cache(crate::nom());
         }
         // ancien réglage de thème (bouton soleil / lune) : converti une fois
-        if let Some(d) = data.settings.sombre.take() {
-            if data.settings.apparence.theme.is_none() {
+        if let Some(d) = data.settings.sombre.take()
+            && data.settings.apparence.theme.is_none() {
                 hab.set_mode_theme(ctx, if d { ModeTheme::Sombre } else { ModeTheme::Clair });
                 data.settings.apparence = hab.apparence.clone();
             }
-        }
         // 0.4.1 : Ctrl+Alt+G est le mode jeu du Centre ; l'ancien défaut passe à Ctrl+Alt+W (une fois)
         if data.settings.widget_touche_main == "Ctrl+Alt+G" {
             data.settings.widget_touche_main = "Ctrl+Alt+W".into();
@@ -232,9 +235,12 @@ impl App {
         no_blink(ctx);
         let today = now().date();
         data.roll(today);
+        let maj = socle::ui::maj::MiseAJour::new(crate::updater(), data.settings.maj.clone());
         App {
             pal,
             hab,
+            maj,
+            occupe: None,
             polices,
             settings_tab: 0,
             widget_envoye: None,
@@ -299,14 +305,13 @@ impl App {
 
     /// Enregistrement différé : 400 ms de calme, au plus 3 s ; écriture atomique sur un thread.
     fn save_tick(&mut self) -> Option<Duration> {
-        if self.writer.as_ref().is_some_and(|h| h.is_finished()) {
-            if let Some(Err(e)) = self.writer.take().and_then(|h| h.join().ok()) {
+        if self.writer.as_ref().is_some_and(|h| h.is_finished())
+            && let Some(Err(e)) = self.writer.take().and_then(|h| h.join().ok()) {
                 self.toasts.error(tr!("Enregistrement impossible : {e}", e = e));
                 // on réessaie dans 30 s (et à la fermeture)
                 let later = Instant::now() + Duration::from_secs(30);
                 self.dirty = Some((later, later));
             }
-        }
         let (first, last) = self.dirty?;
         let due = (last + Duration::from_millis(400)).min(first + Duration::from_secs(3));
         let n = Instant::now();
@@ -327,6 +332,27 @@ impl App {
         Some(Duration::from_millis(50))
     }
 
+    /// Mise à jour, à chaque image et aussi fenêtre cachée : recherche quotidienne, réglage
+    /// enregistré, entrée du menu de la zone de notification, fermeture après une installation.
+    pub fn maj_debut(&mut self, ctx: &egui::Context) {
+        if self.maj.debut(ctx) {
+            self.data.settings.maj = self.maj.reglages.clone();
+            self.touch();
+        }
+        tray::set_maj(self.maj.disponible().map(|r| r.tag.clone()));
+        if self.maj.terminee() {
+            self.out.quit = true; // enregistre (pomodoro compté) puis quitte vraiment
+        }
+    }
+
+    /// Copper ne ferme pas l'appli tant qu'un pomodoro tourne.
+    fn occupe_copper(&mut self) {
+        let occupe = self.pomo.as_ref().is_some_and(|p| p.running());
+        if occupe != self.occupe.is_some() {
+            self.occupe = occupe.then(socle::copper::Occupe::nouveau);
+        }
+    }
+
     /// Sortie de l'app : le travail entamé est compté, puis tout est écrit.
     pub fn flush(&mut self) {
         self.pomo_stop();
@@ -338,11 +364,10 @@ impl App {
         if self.writer.take().is_some_and(|h| !matches!(h.join(), Ok(Ok(())))) {
             self.touch();
         }
-        if self.dirty.take().is_some() {
-            if let Ok(json) = serde_json::to_vec_pretty(&self.data) {
+        if self.dirty.take().is_some()
+            && let Ok(json) = serde_json::to_vec_pretty(&self.data) {
                 let _ = socle::paths::write_atomic(&self.path, &json);
             }
-        }
     }
 
     fn ding(&self, s: Sound) {
@@ -354,6 +379,7 @@ impl App {
     /// Logique de fond, fenêtre visible ou non. Renvoie (à redessiner, prochain réveil).
     pub fn tick(&mut self) -> (bool, Option<Duration>) {
         let now = now();
+        self.occupe_copper();
         let mut changed = false;
         let mut wake: Option<Duration> = None;
         let mut at = |d: Duration| wake = Some(wake.map_or(d, |w: Duration| w.min(d)));
@@ -680,6 +706,17 @@ impl App {
             self.settings_open = true;
             self.settings_tab = t;
         }
+        // `TACHES_MAJ=dispo|cours|echec` : pastille, bloc et bandeau de mise à jour (captures)
+        if let Ok(m) = std::env::var("TACHES_MAJ") {
+            use socle::update::{Erreur, Etape, Etat, Release};
+            let r = Release { version: "9.9.9".into(), tag: "v9.9.9".into(), url: String::new(), page: "https://github.com/Desarrh/tasks/releases".into(), notes: String::new(), sha256: String::new() };
+            let etat = match m.as_str() {
+                "cours" => Etat::EnCours { etape: Etape::Telechargement, part: 0.4 },
+                "echec" => Etat::Echec(Erreur::Connexion),
+                _ => Etat::Repos,
+            };
+            self.maj.montrer(Some(r), etat, true);
+        }
         match std::env::var("TACHES_ESSAI").as_deref() {
             Ok("detail") => {
                 self.sel = self.data.tasks.iter().find(|t| t.sequential).map(|t| t.id);
@@ -785,19 +822,16 @@ impl App {
 
     /// `--ajouter "beurre demain #courses"` (aussi transmis par une 2e instance).
     pub fn on_args(&mut self, args: &[String]) {
-        if let Some(i) = args.iter().position(|a| a == "--ajouter") {
-            if let Some(text) = args.get(i + 1) {
-                if let Some(id) = self.add_parsed(text, View::List(DEFAULT_LIST)) {
+        if let Some(i) = args.iter().position(|a| a == "--ajouter")
+            && let Some(text) = args.get(i + 1)
+                && let Some(id) = self.add_parsed(text, View::List(DEFAULT_LIST)) {
                     self.toasts.ok(tr!("Ajoutée : {t}", t = self.data.get(id).map_or("", |t| t.title.as_str())));
                 }
-            }
-        }
         // `--cocher <id>` (Lanceur) : coche ou +1, avec le ding normal
-        if let Some(id) = args.iter().position(|a| a == "--cocher").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<u64>().ok()) {
-            if self.data.get(id).is_some_and(|t| !t.is_done()) {
+        if let Some(id) = args.iter().position(|a| a == "--cocher").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<u64>().ok())
+            && self.data.get(id).is_some_and(|t| !t.is_done()) {
                 self.apply(Act::Toggle(id));
             }
-        }
     }
 
     // ------------------------------------------------------------------ actions
@@ -1307,13 +1341,12 @@ impl App {
                 if !k_mods_plain(d) {
                     continue;
                 }
-                if let Some(n) = socle::keys::digit(k).filter(|n| *n >= 1) {
-                    if let Some(&(id, _)) = sug.get(n as usize - 1) {
+                if let Some(n) = socle::keys::digit(k).filter(|n| *n >= 1)
+                    && let Some(&(id, _)) = sug.get(n as usize - 1) {
                         ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
                         self.apply(Act::AddSuggestion(id));
                         return;
                     }
-                }
             }
         }
         let mut r: Option<&str> = None;
@@ -1542,7 +1575,7 @@ mod tests {
         let ctx = egui::Context::default();
         let frame = |a: &mut App, events: Vec<egui::Event>| {
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0))), events, ..Default::default() };
-            let _ = ctx.run_ui(input, |ui| a.frame(ui));
+            vide(ctx.run_ui(input, |ui| a.frame(ui)));
         };
         let enter = || vec![egui::Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }];
         for field in ["d-echeance", "d-rappel"] {
@@ -1577,12 +1610,12 @@ mod tests {
         (a.sel, a.new_text) = (Some(id), "standup tous les jours ouvrés à 9h".into());
         let ctx = egui::Context::default();
         let ix = a.data.tasks.iter().position(|t| t.id == id).unwrap();
-        let mut ouvrir = |a: &mut App| {
+        let ouvrir = |a: &mut App| {
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0))), ..Default::default() };
-            let _ = ctx.run_ui(input, |ui| {
+            vide(ctx.run_ui(input, |ui| {
                 a.frame(ui);
                 egui::CentralPanel::default().show(ui, |ui| a.repeat_menu(ui, ix, a.today, now()));
-            });
+            }));
         };
         ouvrir(&mut a);
         for rule in ["tous les mois", "le dernier jour du mois", "le premier lundi du mois", "chaque année"] {
@@ -1604,6 +1637,11 @@ mod tests {
         }
     }
 
+    /// Les images des tests ne sont pas affichées : les textures reçues sont jetées proprement.
+    fn vide(mut o: egui::FullOutput) {
+        o.textures_delta.clear();
+    }
+
     /// Une image complète de l'interface, sans fenêtre : pas de panique, rendu rapide.
     #[test]
     fn rendu_sans_fenetre() {
@@ -1621,15 +1659,15 @@ mod tests {
         for v in [View::MyDay, View::Planned, View::Important, View::List(DEFAULT_LIST), View::Search, View::Pomodoro] {
             a.view = v;
             a.query = "tâche 1".into();
-            let _ = ctx.run_ui(input(), |ui| a.frame(ui));
+            vide(ctx.run_ui(input(), |ui| a.frame(ui)));
         }
         a.view = View::MyDay;
         a.suggest_open = true;
         let t0 = Instant::now();
-        let _ = ctx.run_ui(input(), |ui| a.frame(ui));
+        vide(ctx.run_ui(input(), |ui| a.frame(ui)));
         let ms = t0.elapsed().as_millis();
         a.settings_open = true;
-        let _ = ctx.run_ui(input(), |ui| a.frame(ui));
+        vide(ctx.run_ui(input(), |ui| a.frame(ui)));
         eprintln!("image avec 300 tâches : {ms} ms");
         assert!(ms < 200);
     }

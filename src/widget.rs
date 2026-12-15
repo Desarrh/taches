@@ -97,11 +97,10 @@ const WM_MAIN: u32 = WM_APP + 4;
 const MINUTERIE_MAIN: usize = 1;
 
 fn send(e: Event) {
-    if let Ok(s) = SINK.lock() {
-        if let Some(f) = s.as_ref() {
+    if let Ok(s) = SINK.lock()
+        && let Some(f) = s.as_ref() {
             f(e);
         }
-    }
 }
 
 fn post(msg: u32) {
@@ -389,13 +388,14 @@ impl Rendu {
         let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, taille)), ..Default::default() };
         raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
         let mut boutons = [None; 3];
-        let out = self.ctx.run_ui(raw, |ui| {
+        let mut out = self.ctx.run_ui(raw, |ui| {
             boutons = peindre(ui.painter(), Pos2::ZERO, v, survol, main, true);
         });
         let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
         let mut px = vec![[0u8; 4]; w * h];
         let mut cible = BufferMutRef::new(&mut px, w, h);
         self.rend.render(&mut cible, &prims, &out.textures_delta, out.pixels_per_point);
+        out.textures_delta.clear(); // appliquées par le rendu ci-dessus
         (w, h, px, boutons)
     }
 }

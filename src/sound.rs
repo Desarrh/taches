@@ -96,7 +96,7 @@ pub fn wav(s: Sound, volume: f32) -> Vec<u8> {
 
 /// Joue le son sans bloquer. Sans effet si muet, volume nul ou sous test.
 pub fn play(s: Sound, volume: f32) {
-    if MUTE.load(Ordering::Relaxed) || !(volume > 0.0) || cfg!(test) {
+    if MUTE.load(Ordering::Relaxed) || volume.is_nan() || volume <= 0.0 || cfg!(test) {
         return;
     }
     #[cfg(windows)]

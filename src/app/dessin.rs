@@ -125,6 +125,7 @@ impl App {
     pub fn frame(&mut self, root: &mut Ui) {
         let ctx = root.ctx().clone();
         self.hab.debut(&ctx);
+        self.maj_debut(&ctx);
         COINS.store((f32::from(self.hab.arrondi()) / f32::from(theme::identite::TACHES.perso.arrondi)).to_bits(), std::sync::atomic::Ordering::Relaxed);
         let k = self.k();
         let p = *self.hab.palette();
@@ -137,11 +138,10 @@ impl App {
         if !self.anim.is_empty() {
             ctx.request_repaint();
         }
-        if let Some(t) = self.sel {
-            if self.data.get(t).is_none() {
+        if let Some(t) = self.sel
+            && self.data.get(t).is_none() {
                 self.sel = None;
             }
-        }
         let cmds = self.commands();
         self.palette.handle_shortcut(&ctx);
         if let Some(id) = self.palette.show(&ctx, &self.pal, &cmds) {
@@ -192,9 +192,14 @@ impl App {
         for a in acts {
             self.apply(a);
         }
+        // avancement ou erreur d'une installation, en bas de la fenêtre, au-dessus de la barre d'état
+        egui::Area::new(Id::unique("maj-bandeau")).order(egui::Order::Foreground).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -(ETAT * k + 10.0))).show(&ctx, |ui| {
+            ui.set_max_width((ctx.content_rect().width() - 40.0).clamp(320.0, 560.0));
+            self.maj.bandeau(ui, &pal);
+        });
         // étiquette qui suit la souris pendant un glisser
-        if let Some(d) = egui::DragAndDrop::payload::<DragTask>(&ctx) {
-            if let (Some(pos), Some(t)) = (ctx.pointer_latest_pos(), self.data.get(d.0)) {
+        if let Some(d) = egui::DragAndDrop::payload::<DragTask>(&ctx)
+            && let (Some(pos), Some(t)) = (ctx.pointer_latest_pos(), self.data.get(d.0)) {
                 egui::Area::new(Id::unique("glisse")).order(egui::Order::Tooltip).fixed_pos(pos + vec2(14.0, 6.0)).interactable(false).show(&ctx, |ui| {
                     Frame::new().fill(self.hab.palette_base().surface).stroke(Stroke::new(1.0, pal.accent)).corner_radius(cr(6.0)).inner_margin(Margin::symmetric(8, 4)).show(ui, |ui| {
                         ui.label(RichText::new(&t.title).color(pal.text));
@@ -202,7 +207,6 @@ impl App {
                 });
                 ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
             }
-        }
         if self.hab.modifie() {
             self.data.settings.apparence = self.hab.apparence.clone();
             self.touch();
@@ -242,6 +246,8 @@ impl App {
                 if b(ui, Icon::Command, &format!("{}  Ctrl+K", tr!("Commandes"))) {
                     self.palette.open();
                 }
+                // toujours visible, quelle que soit la vue : un clic installe
+                self.maj.pastille(ui, &p);
             });
         });
     }
@@ -317,8 +323,8 @@ impl App {
             for (id, name, icon) in lists {
                 let (row, resp) = ui.allocate_exact_size(vec2(w, pas - 2.0), Sense::click_and_drag());
                 let r = Rect::from_min_max(pos2(row.left() + 8.0, row.top()), pos2(row.right() - 8.0, row.bottom()));
-                if let Some((rid, text)) = &mut self.rename {
-                    if *rid == id {
+                if let Some((rid, text)) = &mut self.rename
+                    && *rid == id {
                         let te = ui.place(r.shrink2(vec2(16.0, 3.0)), egui::TextEdit::singleline(text).font(f(13.5)).id(Id::unique(("renommer", id))));
                         if !te.has_focus() && !te.lost_focus() {
                             te.request_focus();
@@ -336,7 +342,6 @@ impl App {
                         }
                         continue;
                     }
-                }
                 let v = View::List(id);
                 let depot = resp.dnd_hover_payload::<DragTask>().is_some() || resp.dnd_hover_payload::<DragList>().is_some();
                 // icône choisie, sinon un simple point (comme la maquette)
@@ -354,12 +359,11 @@ impl App {
                 if let Some(d) = resp.dnd_release_payload::<DragTask>() {
                     acts.push(Act::MoveTo(d.0, id));
                 }
-                if let Some(d) = resp.dnd_release_payload::<DragList>() {
-                    if d.0 != id {
+                if let Some(d) = resp.dnd_release_payload::<DragList>()
+                    && d.0 != id {
                         self.data.move_list(d.0, id);
                         self.touch();
                     }
-                }
                 self.list_menu(&resp, id);
             }
             ui.add_space(4.0);
@@ -793,11 +797,10 @@ impl App {
         if r.dragged() {
             r.dnd_set_drag_payload(DragTask(id));
         }
-        if matches!(self.view, View::List(_)) {
-            if let Some(d) = r.dnd_release_payload::<DragTask>() {
+        if matches!(self.view, View::List(_))
+            && let Some(d) = r.dnd_release_payload::<DragTask>() {
                 acts.push(Act::Reorder(d.0, id));
             }
-        }
         r.context_menu(|ui| {
             if ui.button(if t.in_my_day(today) { tr!("Retirer de Ma journée   Ctrl+D") } else { tr!("Ajouter à Ma journée   Ctrl+D") }).clicked() {
                 acts.push(Act::MyDay(id));
@@ -1580,6 +1583,10 @@ impl App {
             ui.add_space(10.0);
             egui::ScrollArea::vertical().max_height(ctx.content_rect().height() - 200.0).auto_shrink([false, true]).show(ui, |ui| match onglet {
                 1 => {
+                    self.maj.bloc(ui, &p);
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.add_space(8.0);
                     ui.horizontal_top(|ui| {
                         let l = (ui.available_width() - 24.0) / 2.0;
                         ui.vertical(|ui| {
@@ -1631,6 +1638,10 @@ impl App {
                     }
                 }
                 _ => {
+                    self.maj.bloc(ui, &p);
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         ui.label(tr!(socle::i18n::txt::LANGUE));
                         socle::i18n::setting(ui, &mut s.langue);

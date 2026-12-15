@@ -15,6 +15,8 @@ pub enum Event {
     NewTask,
     Pomodoro,
     Dodo,
+    /// installer la version trouvée
+    Maj,
     Quit,
 }
 
@@ -23,6 +25,16 @@ pub static DODO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 
 type Sink = Box<dyn Fn(Event) + Send>;
 static SINK: Mutex<Option<Sink>> = Mutex::new(None);
+/// version trouvée (ex. `v0.11.0`) : l'entrée « Mettre à jour » du menu en dépend
+static MAJ: Mutex<Option<String>> = Mutex::new(None);
+
+/// Posé par l'appli à chaque image ou réveil : le menu est construit à la demande, sur le thread de l'icône.
+pub fn set_maj(tag: Option<String>) {
+    if let Ok(mut m) = MAJ.lock()
+        && *m != tag {
+            *m = tag;
+        }
+}
 static HWND_TRAY: AtomicIsize = AtomicIsize::new(0);
 /// texte en attente pour l'info-bulle et la notification (posé par l'interface, lu par le thread)
 static TIP: Mutex<String> = Mutex::new(String::new());
@@ -33,11 +45,10 @@ const WM_SET_TIP: u32 = WM_APP + 2;
 const WM_NOTIFY_NOW: u32 = WM_APP + 3;
 
 fn send(e: Event) {
-    if let Ok(s) = SINK.lock() {
-        if let Some(f) = s.as_ref() {
+    if let Ok(s) = SINK.lock()
+        && let Some(f) = s.as_ref() {
             f(e);
         }
-    }
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -85,6 +96,11 @@ fn menu(hwnd: HWND) {
         if DODO.load(std::sync::atomic::Ordering::Relaxed) {
             AppendMenuW(m, MF_STRING, 5, wide(tr!("Dodo : fin de journée")).as_ptr());
         }
+        let maj = MAJ.lock().ok().and_then(|m| m.clone());
+        if let Some(v) = maj {
+            AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
+            AppendMenuW(m, MF_STRING, 6, wide(&tr!("Mettre à jour ({v})", v = v)).as_ptr());
+        }
         AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(m, MF_STRING, 4, wide(tr!("Quitter Tasks")).as_ptr());
         let mut pt = POINT { x: 0, y: 0 };
@@ -98,6 +114,7 @@ fn menu(hwnd: HWND) {
             3 => send(Event::Pomodoro),
             4 => send(Event::Quit),
             5 => send(Event::Dodo),
+            6 => send(Event::Maj),
             _ => {}
         }
     }

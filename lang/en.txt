@@ -330,3 +330,4 @@ jeu. = Thu
 ven. = Fri
 sam. = Sat
 dim. = Sun
+Mettre à jour ({v}) = Update ({v})

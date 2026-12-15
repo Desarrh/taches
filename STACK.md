@@ -104,8 +104,9 @@ Mesures (i9-9900K, release) :
 
 - Récurrence : annuler une coche garde l'occurrence suivante si elle a été modifiée ou terminée (l'ancienne sort alors de la série) ; pas de « répéter à partir de la date de fin » (la règle suit l'échéance, pas le jour où l'on coche) ; heures locales sans fuseau, un changement d'heure ne déplace aucune date.
 
+**Mise à jour intégrée (v0.10.0, socle v0.7.0)** : `socle::ui::maj::MiseAJour` (`App.maj`) : recherche quotidienne par `curl.exe`, bloc en haut des onglets Général et Apparence, pastille dans la barre d'état (visible quelle que soit la vue), bandeau d'avancement au-dessus de la barre d'état, entrée « Mettre à jour (vX.Y.Z) » dans le menu de l'icône (`tray::set_maj`). Fenêtre cachée : `Runner::maj_en_cache` appelle `maj_debut` au plus une fois par heure (réveil programmé) et à chaque réponse. `main` : `rollback_on_panic`, `cleanup_old`, `startup` (avant la boucle d'évènements), `confirm_started` après la première image, ou 4 s après le démarrage si la fenêtre est restée cachée (`--demarrage`), puis `accorder_copies(Tasks.exe, Taches.exe)`. `copper::ecouter` → `UserEvent::Quitter` → `quit` (pomodoro compté, tâches écrites) ; `Occupe` tenu pendant qu'un pomodoro tourne. Fond « Windows » : `hab.suivre` redessine le fond avant le déplacement (moteur de rendu partagé `Rc<RefCell<…>>`). Essai d'une vraie mise à jour : `cargo test -- --ignored essai_maj_reelle --nocapture` (après publication ; `TACHES_SHA` = empreinte de l'exe publié).
+
 ## 9. Pistes QoL (à valider)
 
 2. Statistiques d'habitudes (séries, calendrier) pour les compteurs, et pour Bilan.
 3. Raccourci global pour ajouter une tâche de n'importe où.
-4. Mise à jour automatique `socle::update` (les releases ont déjà le zip et son empreinte).

@@ -96,13 +96,12 @@ fn direct(args: &[String], path: &Path) -> i32 {
         if !d.get(id).is_some_and(|t| !t.is_done()) {
             return 2;
         }
-        if let Some(s) = d.toggle(id, now) {
-            if d.settings.sons && !sound::MUTE.load(std::sync::atomic::Ordering::Relaxed) {
+        if let Some(s) = d.toggle(id, now)
+            && d.settings.sons && !sound::MUTE.load(std::sync::atomic::Ordering::Relaxed) {
                 sound::play(s, d.settings.volume);
                 // laisser le son finir avant la sortie du processus
                 std::thread::sleep(std::time::Duration::from_millis(750));
             }
-        }
     }
     match serde_json::to_vec_pretty(&d).map_err(|e| e.to_string()).and_then(|j| socle::paths::write_atomic(path, &j)) {
         Ok(()) => 0,
