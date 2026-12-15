@@ -41,6 +41,8 @@ enum UserEvent {
     Widget(widget::Event),
     /// Copper demande la fermeture (sur un autre fil)
     Quitter,
+    /// la mise à jour a changé d'état (installation finie ou échouée), même fenêtre cachée
+    MajReveil,
 }
 
 struct Runner {
@@ -60,6 +62,8 @@ struct Runner {
     confirme: bool,
     /// prochaine recherche de mise à jour fenêtre cachée
     maj_cache: Instant,
+    /// un échec d'installation a déjà été annoncé
+    echec_dit: bool,
     /// séquence à capturer (`TACHES_SEQUENCE`, feature `capture`)
     #[cfg(feature = "capture")]
     seq: Option<capture::Seq>,
@@ -263,6 +267,11 @@ impl ApplicationHandler<UserEvent> for Runner {
         }
         let mut a = app::App::new(&self.ctx, data_path());
         a.hab.set_fenetre(hwnd_of(&window)); // fond « Windows » calé sur le bureau
+        // fenêtre cachée, egui n'annonce que la première demande d'image : le socle nous réveille lui-même
+        let p = self.proxy.clone();
+        a.maj.reveiller_par(move || {
+            let _ = p.send_event(UserEvent::MajReveil);
+        });
         // déplacement fluide : le socle redessine le fond avant que la fenêtre bouge
         let r = renderer.clone();
         a.hab.suivre(move |px, w, h| {
@@ -356,6 +365,20 @@ impl ApplicationHandler<UserEvent> for Runner {
                 tray::Event::Quit => self.quit(),
             },
             UserEvent::Quitter => self.quit(),
+            UserEvent::MajReveil => {
+                if let Some(a) = self.app.as_mut() {
+                    a.maj_debut(&self.ctx); // installation finie : quitter
+                    match a.maj.etat() {
+                        socle::update::Etat::Echec(e) if !self.visible && !self.echec_dit => {
+                            self.echec_dit = true;
+                            tray::notify("Tasks", &e.to_string());
+                        }
+                        socle::update::Etat::Echec(_) => {}
+                        _ => self.echec_dit = false,
+                    }
+                }
+                self.after();
+            }
             UserEvent::Widget(e) => {
                 if let Some(a) = self.app.as_mut() {
                     a.on_widget(e);
@@ -519,7 +542,7 @@ fn main() {
     ctx.set_request_repaint_callback(move |info| {
         let _ = p2.send_event(UserEvent::RepaintAt(Instant::now() + info.delay));
     });
-    let mut runner = Runner { ctx, proxy, gfx: None, app: None, next_repaint: None, visible: false, start_hidden, args, title: String::new(), frames: 0, attente: 0, started: Instant::now(), confirme: false, maj_cache: Instant::now(), #[cfg(feature = "capture")] seq: capture::Seq::charger("TACHES_SEQUENCE") };
+    let mut runner = Runner { ctx, proxy, gfx: None, app: None, next_repaint: None, visible: false, start_hidden, args, title: String::new(), frames: 0, attente: 0, started: Instant::now(), confirme: false, maj_cache: Instant::now(), echec_dit: false, #[cfg(feature = "capture")] seq: capture::Seq::charger("TACHES_SEQUENCE") };
     let _ = event_loop.run_app(&mut runner);
 }
 
