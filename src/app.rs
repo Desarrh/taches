@@ -223,7 +223,8 @@ impl App {
         }
         // ancien réglage de thème (bouton soleil / lune) : converti une fois
         if let Some(d) = data.settings.sombre.take()
-            && data.settings.apparence.theme.is_none() {
+            && data.settings.apparence.theme.is_none()
+            && data.settings.apparence.partage_vu == 0 {
                 hab.set_mode_theme(ctx, if d { ModeTheme::Sombre } else { ModeTheme::Clair });
                 data.settings.apparence = hab.apparence.clone();
             }
@@ -342,6 +343,16 @@ impl App {
         tray::set_maj(self.maj.disponible().map(|r| r.tag.clone()));
         if self.maj.terminee() {
             self.out.quit = true; // enregistre (pomodoro compté) puis quitte vraiment
+        }
+    }
+
+    /// Fenêtre cachée : le thème partagé ou importé est adopté tout de suite (le widget affiché le
+    /// prend sans attendre la fenêtre principale), et la première image montrée l'a déjà.
+    pub fn habillage_cache(&mut self, ctx: &egui::Context) {
+        self.hab.debut(ctx);
+        if self.hab.modifie() {
+            self.data.settings.apparence = self.hab.apparence.clone();
+            self.touch();
         }
     }
 
@@ -501,8 +512,9 @@ impl App {
             (true, true) => tr!("Pause"),
             (true, false) => tr!("Reprendre"),
         };
+        // la palette du thème actuel (pas celle de la dernière image : fenêtre cachée, elle est périmée)
         let mut pal = self.hab.palette_base();
-        pal.accent = self.pal.accent;
+        pal.accent = self.hab.palette().accent;
         widget::Vue {
             montrer,
             pal,
@@ -522,6 +534,7 @@ impl App {
             boutons: [jeu.to_string(), if active { tr!("Passer").to_string() } else { String::new() }, fin.to_string()],
             echelle: self.hab.apparence.taille_texte,
             rayon: f32::from(self.hab.arrondi()),
+            police: self.hab.apparence.police.clone(),
         }
     }
 

@@ -67,11 +67,13 @@ pub struct Vue {
     pub echelle: f32,
     /// rayon des coins (Apparence)
     pub rayon: f32,
+    /// police choisie dans Apparence (`None` : celle de l'appli)
+    pub police: Option<String>,
 }
 
 impl Default for Vue {
     fn default() -> Self {
-        Vue { montrer: false, pal: theme::palette(true), fond: 0.7, etiquette: String::new(), droite: String::new(), titre: String::new(), etape: None, temps: String::new(), phase: String::new(), progres: 0.0, boutons: Default::default(), echelle: 1.0, rayon: RAYON }
+        Vue { montrer: false, pal: theme::palette(true), fond: 0.7, etiquette: String::new(), droite: String::new(), titre: String::new(), etape: None, temps: String::new(), phase: String::new(), progres: 0.0, boutons: Default::default(), echelle: 1.0, rayon: RAYON, police: None }
     }
 }
 
@@ -366,22 +368,25 @@ pub struct Rendu {
     rend: EguiSoftwareRender,
     polices: egui::FontDefinitions,
     echelle: f32,
+    police: Option<String>,
 }
 
 impl Rendu {
     pub fn new(polices: egui::FontDefinitions) -> Rendu {
         let ctx = egui::Context::default();
         ctx.set_fonts(polices.clone());
-        Rendu { ctx, rend: EguiSoftwareRender::new(ColorFieldOrder::Bgra), polices, echelle: 1.0 }
+        Rendu { ctx, rend: EguiSoftwareRender::new(ColorFieldOrder::Bgra), polices, echelle: 1.0, police: None }
     }
 
     pub fn rendre(&mut self, v: &Vue, ppp: f32, survol: Option<usize>, main: bool) -> (usize, usize, Vec<[u8; 4]>, [Option<Rect>; 3]) {
-        // taille du texte de l'appli : polices remises à l'échelle seulement quand elle change
-        if v.echelle != self.echelle {
+        // taille et police de l'appli : polices refaites seulement quand l'une des deux change
+        if v.echelle != self.echelle || v.police != self.police {
             let mut d = self.polices.clone();
-            theme::perso::ajuster_polices(&mut d, None, v.echelle, v.echelle);
+            let fd = v.police.as_deref().and_then(theme::perso::chemin_police).and_then(|p| std::fs::read(p).ok()).map(egui::FontData::from_owned);
+            theme::perso::ajuster_polices(&mut d, fd, v.echelle, v.echelle);
             self.ctx.set_fonts(d);
             self.echelle = v.echelle;
+            self.police = v.police.clone();
         }
         let taille = vec2(largeur(v), hauteur(v));
         let (w, h) = ((taille.x * ppp).ceil() as usize, (taille.y * ppp).ceil() as usize);

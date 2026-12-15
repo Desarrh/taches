@@ -64,6 +64,9 @@ struct Runner {
     maj_cache: Instant,
     /// un échec d'installation a déjà été annoncé
     echec_dit: bool,
+    /// première image à vide faite (egui n'a pas de polices avant) ; ses textures attendent la première vraie image
+    amorce: Option<egui::TexturesDelta>,
+    amorce_faite: bool,
     /// séquence à capturer (`TACHES_SEQUENCE`, feature `capture`)
     #[cfg(feature = "capture")]
     seq: Option<capture::Seq>,
@@ -111,6 +114,10 @@ impl Runner {
             s.entree(&mut raw, self.ctx.pixels_per_point(), app.hab.fond_actif().source.est_uni() || app.hab.calques().is_some());
         }
         let mut out = self.ctx.run_ui(raw, |ui| app.frame(ui));
+        if let Some(mut avant) = self.amorce.take() {
+            avant.append(std::mem::take(&mut out.textures_delta)); // polices de l'image à vide
+            out.textures_delta = avant;
+        }
         gfx.egui.handle_platform_output(&gfx.window, out.platform_output);
         let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
         if gfx.surface.resize(w, h).is_err() {
@@ -160,13 +167,25 @@ impl Runner {
         self.after();
     }
 
+    /// egui n'a ni polices ni thème avant sa première image : une image à vide, une fois, avant de
+    /// toucher à l'habillage fenêtre cachée. Ses textures sont gardées pour la première vraie image.
+    fn amorcer(&mut self) {
+        if !self.amorce_faite {
+            self.amorce_faite = true;
+            let mut out = self.ctx.run_ui(egui::RawInput::default(), |_| {});
+            self.amorce = Some(std::mem::take(&mut out.textures_delta));
+        }
+    }
+
     /// Fenêtre cachée (zone de notification) : la recherche quotidienne et le menu doivent vivre
     /// aussi. Au plus une fois par heure, et à chaque réponse d'une recherche.
     fn maj_en_cache(&mut self) {
         if self.visible {
             return;
         }
+        self.amorcer();
         if let Some(a) = self.app.as_mut() {
+            a.habillage_cache(&self.ctx);
             a.maj_debut(&self.ctx);
         }
         // démarrage caché (`--demarrage`) : aucune image n'est dessinée, mais l'appli tourne
@@ -296,6 +315,8 @@ impl ApplicationHandler<UserEvent> for Runner {
         if test
             && let Some(out) = std::env::var_os("TACHES_WIDGET_CAPTURE") {
                 let fond = std::env::var_os("TACHES_WIDGET_FOND").map(PathBuf::from);
+                self.amorcer();
+                a.habillage_cache(&self.ctx); // le thème partagé, comme le widget réel
                 a.capture_widget(std::path::Path::new(&out), fond.as_deref());
                 std::process::exit(0);
             }
@@ -547,7 +568,7 @@ fn main() {
     ctx.set_request_repaint_callback(move |info| {
         let _ = p2.send_event(UserEvent::RepaintAt(Instant::now() + info.delay));
     });
-    let mut runner = Runner { ctx, proxy, gfx: None, app: None, next_repaint: None, visible: false, start_hidden, args, title: String::new(), frames: 0, attente: 0, started: Instant::now(), confirme: false, maj_cache: Instant::now(), echec_dit: false, #[cfg(feature = "capture")] seq: capture::Seq::charger("TACHES_SEQUENCE") };
+    let mut runner = Runner { ctx, proxy, gfx: None, app: None, next_repaint: None, visible: false, start_hidden, args, title: String::new(), frames: 0, attente: 0, started: Instant::now(), confirme: false, maj_cache: Instant::now(), echec_dit: false, amorce: None, amorce_faite: false, #[cfg(feature = "capture")] seq: capture::Seq::charger("TACHES_SEQUENCE") };
     let _ = event_loop.run_app(&mut runner);
 }
 
