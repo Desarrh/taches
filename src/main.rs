@@ -284,7 +284,7 @@ impl ApplicationHandler<UserEvent> for Runner {
             let _ = p.send_event(UserEvent::Widget(e));
         }));
         tray::DODO.store(a.penombre.is_some(), std::sync::atomic::Ordering::Relaxed);
-        if let Some(msg) = socle::crash::pending_toast(nom(), "Tasks") {
+        if let Some(msg) = socle::crash::pending_toast(crash_nom(), "Tasks") {
             a.toasts.error(msg);
         }
         if !test {
@@ -477,6 +477,11 @@ fn window_icon() -> Option<winit::window::Icon> {
     winit::window::Icon::from_rgba(img.into_raw(), w, h).ok()
 }
 
+/// Nom du journal de plantage : en mode test, jamais celui de l'utilisateur.
+fn crash_nom() -> &'static str {
+    if socle::testmode::enabled() { "TasksTest" } else { nom() }
+}
+
 /// Dépôt et noms de l'exe pour la mise à jour (le zip contient `Tasks.exe`).
 pub fn updater() -> socle::update::Updater {
     socle::update::Updater { repo: "Desarrh/tasks", current: env!("CARGO_PKG_VERSION"), asset_suffix: "windows-x64.zip", exe_name: Some("Tasks.exe") }
@@ -486,7 +491,7 @@ fn main() {
     // une version à l'essai qui plante est remplacée tout de suite par l'ancienne
     socle::update::rollback_on_panic();
     init_nom();
-    socle::crash::install(nom(), env!("CARGO_PKG_VERSION"));
+    socle::crash::install(crash_nom(), env!("CARGO_PKG_VERSION"));
     socle::update::cleanup_old();
     // sans --apres-maj ni --retour-maj
     let args: Vec<String> = socle::update::arguments();
