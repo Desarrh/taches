@@ -1,6 +1,7 @@
 //! Saisie naturelle en français : "beurre demain 18h #courses !" -> titre, échéance, rappel, liste.
 //! Interface en anglais : "milk tomorrow 6pm" est compris en plus (le français reste valable).
 //! Pas de regex : on découpe en mots, on essaie de reconnaître des groupes de mots à chaque position.
+use crate::recur::{Kind as RKind, OUVRES, Recur};
 use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use std::ops::Range;
 
@@ -11,6 +12,7 @@ pub enum Kind {
     List,
     Important,
     Count,
+    Repeat,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -21,6 +23,7 @@ pub struct Parsed {
     pub list: Option<String>,
     pub important: bool,
     pub target: Option<u32>,           // tâche à compteur : x8, 8x, 8 fois
+    pub repeat: Option<Recur>,         // « tous les lundis », « every weekday »…
     pub spans: Vec<(Range<usize>, Kind)>, // plages d'octets reconnues, triées
 }
 
@@ -39,6 +42,8 @@ enum Hit {
     List(String),
     Important,
     Count(u32),
+    Repeat(Recur),
+    Until(NaiveDate),
 }
 
 fn norm(w: &str) -> String {
@@ -250,8 +255,196 @@ fn step_en(t: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Hit)> {
     }
 }
 
+// ---------------------------------------------------------------------------- récurrences
+
+// Jour de la semaine (0 = lundi), au singulier ou au pluriel.
+fn weekday_name(w: &str, en: bool) -> Option<u8> {
+    let w = w.strip_suffix('s').unwrap_or(w);
+    let names = if en { ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] } else { ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"] };
+    names.iter().position(|d| *d == w).map(|k| k as u8)
+}
+
+// « lundi », « lundis et jeudi », « lundi, mercredi et vendredi » : (mots, jours en bits).
+fn weekday_list(t: &[Tok], j: usize, en: bool) -> Option<(usize, u8)> {
+    let (mut k, mut mask) = (0, 0u8);
+    while let Some(b) = t.get(j + k).and_then(|x| weekday_name(&x.n, en)) {
+        mask |= 1 << b;
+        k += 1;
+        let joint = t.get(j + k).is_some_and(|x| x.n == if en { "and" } else { "et" });
+        if joint && t.get(j + k + 1).is_some_and(|x| weekday_name(&x.n, en).is_some()) {
+            k += 1;
+        }
+    }
+    (k > 0).then_some((k, mask))
+}
+
+// « 15 », « 1er » ; en anglais « 15th », « 1st » (suffixe obligatoire).
+fn month_day(w: &str, en: bool) -> Option<u32> {
+    let d = if en { day_en(w).filter(|x| x.1).map(|x| x.0) } else { num(w.strip_suffix("er").unwrap_or(w), 2) };
+    d.filter(|d| (1..=31).contains(d))
+}
+
+fn rank(w: &str, en: bool) -> Option<i8> {
+    let w = w.strip_suffix('s').unwrap_or(w);
+    let names = if en { ["first", "second", "third", "fourth", "last"] } else { ["premier", "deuxieme", "troisieme", "quatrieme", "dernier"] };
+    names.iter().position(|n| *n == w).map(|k| if k == 4 { -1 } else { k as i8 + 1 })
+}
+
+fn unit(w: &str, en: bool) -> Option<char> {
+    Some(match (w, en) {
+        ("jour" | "jours", false) | ("day" | "days", true) => 'd',
+        ("semaine" | "semaines", false) | ("week" | "weeks", true) => 'w',
+        ("mois", false) | ("month" | "months", true) => 'm',
+        ("an" | "ans" | "annee" | "annees", false) | ("year" | "years", true) => 'y',
+        _ => return None,
+    })
+}
+
+// « du mois », « de chaque mois », « of the month » : nombre de mots.
+fn month_tail(t: &[Tok], k: usize, en: bool) -> Option<usize> {
+    let w: Vec<&str> = t.iter().skip(k).take(4).map(|x| x.n.as_str()).collect();
+    let ok = |p: &[&str]| w.len() >= p.len() && w[..p.len()] == *p;
+    if en {
+        return ["the", "every", "each"].iter().find(|a| ok(&["of", a, "month"])).map(|_| 3);
+    }
+    if ok(&["du", "mois"]) {
+        Some(2)
+    } else if ok(&["de", "chaque", "mois"]) {
+        Some(3)
+    } else if ok(&["de", "tous", "les", "mois"]) {
+        Some(4)
+    } else {
+        None
+    }
+}
+
+// « le 15 du mois », « le dernier jour du mois », « le premier lundi du mois » (à partir de j,
+// après « le » / « the »). `strict` : la fin « du mois » est obligatoire.
+fn month_rule(t: &[Tok], j: usize, en: bool, strict: bool) -> Option<(usize, RKind)> {
+    let w = t.get(j)?.n.as_str();
+    let tail = |k: usize| month_tail(t, j + k, en);
+    if let Some(d) = month_day(w, en) {
+        let n = tail(1).or(if strict || !en { None } else { Some(0) })?;
+        return Some((1 + n, RKind::Month(d as i8)));
+    }
+    let r = rank(w, en)?;
+    let nx = t.get(j + 1)?.n.as_str();
+    if r == -1 && matches!(nx, "jour" | "jours" | "day") {
+        return Some((2 + tail(2)?, RKind::Month(-1)));
+    }
+    let wd = weekday_name(nx, en)?;
+    let n = match tail(2) {
+        Some(n) => n,
+        None if strict => return None,
+        None => 0,
+    };
+    Some((2 + n, RKind::MonthNth(r, wd)))
+}
+
+// Ce qui suit « tous les » / « every » : (mots, règle).
+fn every_rule(t: &[Tok], j: usize, en: bool) -> Option<(usize, Recur)> {
+    let w = t.get(j)?.n.as_str();
+    let at = |k: usize| t.get(j + k).map(|x| x.n.as_str());
+    if let Some((n, kind)) = month_rule(t, j, en, !en && num(w, 2).is_some()) {
+        return Some((n, Recur::new(kind, 1)));
+    }
+    if let Some((n, mask)) = weekday_list(t, j, en) {
+        return Some((n, Recur::new(RKind::Week(mask), 1)));
+    }
+    if en && matches!(w, "weekday" | "weekdays" | "workday" | "workdays") {
+        return Some((1, Recur::new(RKind::Week(OUVRES), 1)));
+    }
+    // « 2 semaines », « semaine », « other week »
+    let (every, k) = match (en && w == "other", num(w, 3).filter(|n| *n >= 1)) {
+        (true, _) => (2, 1),
+        (_, Some(n)) => (n, 1),
+        _ => (1, 0),
+    };
+    let u = unit(at(k)?, en)?;
+    let mut used = k + 1;
+    let on = if en { "on" } else { "le" };
+    let kind = match u {
+        'd' if !en && every == 1 && matches!(at(used), Some("ouvre" | "ouvres" | "ouvrable" | "ouvrables")) => {
+            used += 1;
+            RKind::Week(OUVRES)
+        }
+        'd' => RKind::Day,
+        'w' => match (at(used) == Some(on)).then(|| weekday_list(t, j + used + 1, en)).flatten() {
+            Some((n, mask)) => {
+                used += 1 + n;
+                RKind::Week(mask)
+            }
+            None => RKind::Week(0),
+        },
+        'm' => {
+            // « tous les mois le 15 », « every month on the 15th »
+            let from = j + used + 1 + (en && at(used + 1) == Some("the")) as usize;
+            match (at(used) == Some(on)).then(|| t.get(from).and_then(|x| month_day(&x.n, en))).flatten() {
+                Some(d) => {
+                    used = from - j + 1;
+                    RKind::Month(d as i8)
+                }
+                None => RKind::Month(0),
+            }
+        }
+        _ => RKind::Year(0, 0),
+    };
+    Some((used, Recur::new(kind, every)))
+}
+
+// Début d'une récurrence à la position i : (mots, règle).
+fn step_repeat(t: &[Tok], i: usize, en: bool) -> Option<(usize, Recur)> {
+    let w = t[i].n.as_str();
+    let one = |kind| Some((1, Recur::new(kind, 1)));
+    match (w, en) {
+        ("quotidien" | "quotidienne" | "quotidiennement", false) | ("daily", true) => return one(RKind::Day),
+        ("hebdomadaire" | "hebdomadairement", false) | ("weekly", true) => return one(RKind::Week(0)),
+        ("mensuel" | "mensuelle" | "mensuellement", false) | ("monthly", true) => return one(RKind::Month(0)),
+        ("annuel" | "annuelle" | "annuellement", false) | ("yearly" | "annually", true) => return one(RKind::Year(0, 0)),
+        ("weekdays", true) => return one(RKind::Week(OUVRES)),
+        _ => {}
+    }
+    // « le 15 du mois », « the last day of the month », « on the first monday of every month »
+    let lead = match (w, en, t.get(i + 1).map(|x| x.n.as_str())) {
+        ("le", false, _) | ("the", true, _) => 1,
+        ("on", true, Some("the")) => 2,
+        _ => 0,
+    };
+    if lead > 0 {
+        return month_rule(t, i + lead, en, true).map(|(n, k)| (lead + n, Recur::new(k, 1)));
+    }
+    let every = if en { matches!(w, "every" | "each") } else { matches!(w, "tous" | "toutes" | "chaque") };
+    if !every {
+        return None;
+    }
+    let skip = (!en && w != "chaque" && t.get(i + 1).is_some_and(|x| x.n == "les")) as usize;
+    every_rule(t, i + 1 + skip, en).map(|(n, r)| (1 + skip + n, r))
+}
+
+// « jusqu'au 31 décembre », « until Dec 31 » : (mots, date).
+fn until_at(t: &[Tok], i: usize, today: NaiveDate, en: bool) -> Option<(usize, NaiveDate)> {
+    if t[i].n != if en { "until" } else { "jusqu'au" } {
+        return None;
+    }
+    if en {
+        if let Some((n, Hit::Date(d))) = step_en(t, i + 1, today) {
+            return Some((n + 1, d));
+        }
+    }
+    date_core(t, i + 1, today, true, en).map(|(n, d)| (n + 1, d))
+}
+
 // Essaie de reconnaître un groupe de mots à la position i : (nombre de mots, effet).
-fn step(t: &[Tok], i: usize, now: NaiveDateTime, en: bool) -> Option<(usize, Hit)> {
+// `rep` : la saisie contient une récurrence (« jusqu'au » n'a de sens qu'avec elle).
+fn step(t: &[Tok], i: usize, now: NaiveDateTime, en: bool, rep: bool) -> Option<(usize, Hit)> {
+    if let Some((n, r)) = step_repeat(t, i, false).or_else(|| step_repeat(t, i, en).filter(|_| en)) {
+        return Some((n, Hit::Repeat(r)));
+    }
+    if rep {
+        if let Some((n, d)) = until_at(t, i, now.date(), false).or_else(|| until_at(t, i, now.date(), en).filter(|_| en)) {
+            return Some((n, Hit::Until(d)));
+        }
+    }
     if en {
         if let Some(hit) = step_en(t, i, now.date()) {
             return Some(hit);
@@ -344,11 +537,12 @@ fn parse_in(input: &str, now: NaiveDateTime, en: bool) -> Parsed {
         .map(|o| Tok { o, s: o.as_ptr() as usize - input.as_ptr() as usize, n: norm(o) })
         .collect();
     let mut p = Parsed::default();
-    let (mut time, mut forced) = (None, false);
+    let (mut time, mut forced, mut until) = (None, false, None);
     let mut skip = vec![false; t.len()];
+    let rep = (0..t.len()).any(|i| step_repeat(&t, i, false).or_else(|| step_repeat(&t, i, en).filter(|_| en)).is_some());
     let mut i = 0;
     while i < t.len() {
-        let Some((n, hit)) = step(&t, i, now, en) else {
+        let Some((n, hit)) = step(&t, i, now, en, rep) else {
             i += 1;
             continue;
         };
@@ -382,11 +576,32 @@ fn parse_in(input: &str, now: NaiveDateTime, en: bool) -> Parsed {
                 p.target.get_or_insert(c);
                 Kind::Count
             }
+            Hit::Repeat(r) => {
+                p.repeat.get_or_insert(r);
+                Kind::Repeat
+            }
+            Hit::Until(d) => {
+                until.get_or_insert(d);
+                Kind::Repeat
+            }
         };
         let last = &t[i + n - 1];
         p.spans.push((t[i].s..last.s + last.o.len(), kind));
         skip[i..i + n].fill(true);
         i += n;
+    }
+    // récurrence sans date : première occurrence (demain si l'heure d'aujourd'hui est passée)
+    if let Some(r) = p.repeat.as_mut() {
+        r.until = until;
+        if p.due.is_none() {
+            let today = now.date();
+            let passed = time.is_some_and(|h| !forced && h <= now.time());
+            p.due = r.first_from(today).filter(|d| !(passed && *d == today)).or_else(|| r.next_after(today, today));
+        }
+        match p.due {
+            Some(due) => *r = r.clone().pinned(due),
+            None => p.repeat = None, // la fin est déjà passée : rien à répéter
+        }
     }
     // heure sans date : aujourd'hui si elle est après maintenant, sinon demain
     if let Some(h) = time {
@@ -721,6 +936,126 @@ mod tests {
         assert_eq!(describe_en(da(2026, 11, 26), NaiveTime::from_hms_opt(18, 0, 0), today), "tomorrow, 6:00 PM");
         assert_eq!(describe_en(da(2026, 11, 30), None, today), "Mon, Nov 30");
         assert_eq!(describe_en(da(2027, 3, 12), None, today), "Mar 12, 2027");
+    }
+
+    /// (phrase, titre, règle, première échéance) ; « now » = mercredi 25 novembre 2026, 10 h.
+    fn phrases(en: bool, cas: &[(&str, &str, Option<(RKind, u32)>, Option<NaiveDate>)]) {
+        for (s, titre, regle, due) in cas {
+            let r = parse_in(s, now(), en);
+            assert_eq!(r.title, *titre, "{s}");
+            assert_eq!(r.repeat.as_ref().map(|x| (x.kind, x.every)), *regle, "{s}");
+            assert_eq!(r.due, *due, "{s}");
+        }
+    }
+
+    #[test]
+    fn recurrences_en_francais() {
+        let mercredi = Some(da(2026, 11, 25));
+        phrases(
+            false,
+            &[
+                ("payer le loyer tous les 1er du mois", "payer le loyer", Some((RKind::Month(1), 1)), Some(da(2026, 12, 1))),
+                ("loyer le 5 de chaque mois", "loyer", Some((RKind::Month(5), 1)), Some(da(2026, 12, 5))),
+                ("loyer chaque 31 du mois", "loyer", Some((RKind::Month(31), 1)), Some(da(2026, 11, 30))),
+                ("standup tous les jours ouvrés", "standup", Some((RKind::Week(OUVRES), 1)), mercredi),
+                ("standup chaque jour ouvré", "standup", Some((RKind::Week(OUVRES), 1)), mercredi),
+                ("arroser tous les jours", "arroser", Some((RKind::Day, 1)), mercredi),
+                ("arroser chaque jour", "arroser", Some((RKind::Day, 1)), mercredi),
+                ("sport tous les lundis", "sport", Some((RKind::Week(0b1), 1)), Some(da(2026, 11, 30))),
+                ("sport chaque lundi", "sport", Some((RKind::Week(0b1), 1)), Some(da(2026, 11, 30))),
+                ("sport tous les lundis et jeudis", "sport", Some((RKind::Week(0b1001), 1)), Some(da(2026, 11, 26))),
+                ("sport tous les lundis, mercredis et vendredis", "sport", Some((RKind::Week(0b10101), 1)), mercredi),
+                ("tous les 3 jours arroser", "arroser", Some((RKind::Day, 3)), mercredi),
+                ("ménage toutes les 2 semaines", "ménage", Some((RKind::Week(0b100), 2)), mercredi),
+                ("ménage toutes les 2 semaines le mardi", "ménage", Some((RKind::Week(0b10), 2)), Some(da(2026, 12, 1))),
+                ("ménage chaque semaine", "ménage", Some((RKind::Week(0b100), 1)), mercredi),
+                ("courses tous les mois", "courses", Some((RKind::Month(25), 1)), mercredi),
+                ("bilan tous les 3 mois le 10", "bilan", Some((RKind::Month(10), 3)), Some(da(2026, 12, 10))),
+                ("bilan le dernier jour du mois", "bilan", Some((RKind::Month(-1), 1)), Some(da(2026, 11, 30))),
+                ("bilan tous les derniers jours du mois", "bilan", Some((RKind::Month(-1), 1)), Some(da(2026, 11, 30))),
+                ("réunion le premier lundi du mois", "réunion", Some((RKind::MonthNth(1, 0), 1)), Some(da(2026, 12, 7))),
+                ("réunion chaque premier lundi du mois", "réunion", Some((RKind::MonthNth(1, 0), 1)), Some(da(2026, 12, 7))),
+                ("réunion tous les derniers vendredis du mois", "réunion", Some((RKind::MonthNth(-1, 4), 1)), Some(da(2026, 11, 27))),
+                ("anniversaire de Léa chaque année", "anniversaire de Léa", Some((RKind::Year(11, 25), 1)), mercredi),
+                ("impôts tous les ans le 12 mai", "impôts", Some((RKind::Year(5, 12), 1)), Some(da(2027, 5, 12))),
+                ("assurance tous les 2 ans", "assurance", Some((RKind::Year(11, 25), 2)), mercredi),
+                ("sauvegarde quotidienne", "sauvegarde", Some((RKind::Day, 1)), mercredi),
+            ],
+        );
+        // heure : le rappel suit l'occurrence ; déjà passée aujourd'hui = demain
+        let r = parse_in("standup tous les jours ouvrés à 9h", now(), false);
+        assert_eq!((r.due, r.remind), (Some(da(2026, 11, 26)), Some(dt(2026, 11, 26, 9, 0))));
+        let r = parse_in("standup tous les jours à 18h", now(), false);
+        assert_eq!((r.due, r.remind), (mercredi, Some(dt(2026, 11, 25, 18, 0))));
+        // fin facultative
+        let r = parse_in("cours tous les lundis jusqu'au 21 décembre", now(), false);
+        assert_eq!((r.title.as_str(), r.repeat.as_ref().and_then(|x| x.until)), ("cours", Some(da(2026, 12, 21))));
+        let r = parse_in("cours tous les lundis jusqu'au 21/12/2027", now(), false);
+        assert_eq!(r.repeat.and_then(|x| x.until), Some(da(2027, 12, 21)));
+        // fin déjà passée : rien à répéter
+        let r = parse_in("cours tous les lundis jusqu'au 20/11/2026", now(), false);
+        assert_eq!((r.repeat, r.due), (None, None));
+        // sans récurrence, « jusqu'au » reste dans le titre
+        assert!(parse_in("camper jusqu'au 3 mars", now(), false).repeat.is_none());
+        // phrases ordinaires : rien d'avalé
+        for s in ["tous les gens", "chaque chose", "le dernier mot", "le premier jour", "le 15 mars", "toutes les fois", "annuel", "tous les 7"] {
+            let r = parse_in(s, now(), false);
+            assert!(r.repeat.is_none() || s == "annuel", "{s}");
+        }
+        assert_eq!(parse_in("le dernier mot", now(), false).title, "le dernier mot");
+    }
+
+    #[test]
+    fn recurrences_en_anglais() {
+        let wed = Some(da(2026, 11, 25));
+        phrases(
+            true,
+            &[
+                ("standup every weekday", "standup", Some((RKind::Week(OUVRES), 1)), wed),
+                ("standup weekdays", "standup", Some((RKind::Week(OUVRES), 1)), wed),
+                ("pay rent every 1st of the month", "pay rent", Some((RKind::Month(1), 1)), Some(da(2026, 12, 1))),
+                ("pay rent on the 15th of every month", "pay rent", Some((RKind::Month(15), 1)), Some(da(2026, 12, 15))),
+                ("pay rent every month on the 15th", "pay rent", Some((RKind::Month(15), 1)), Some(da(2026, 12, 15))),
+                ("pay rent every 15th", "pay rent", Some((RKind::Month(15), 1)), Some(da(2026, 12, 15))),
+                ("gym every day", "gym", Some((RKind::Day, 1)), wed),
+                ("gym daily", "gym", Some((RKind::Day, 1)), wed),
+                ("gym every monday", "gym", Some((RKind::Week(0b1), 1)), Some(da(2026, 11, 30))),
+                ("gym every monday and thursday", "gym", Some((RKind::Week(0b1001), 1)), Some(da(2026, 11, 26))),
+                ("gym every mondays, wednesdays and fridays", "gym", Some((RKind::Week(0b10101), 1)), wed),
+                ("clean every 2 weeks", "clean", Some((RKind::Week(0b100), 2)), wed),
+                ("clean every other week", "clean", Some((RKind::Week(0b100), 2)), wed),
+                ("clean every 2 weeks on tuesday", "clean", Some((RKind::Week(0b10), 2)), Some(da(2026, 12, 1))),
+                ("water plants every 3 days", "water plants", Some((RKind::Day, 3)), wed),
+                ("report every month", "report", Some((RKind::Month(25), 1)), wed),
+                ("report monthly", "report", Some((RKind::Month(25), 1)), wed),
+                ("report every 3 months", "report", Some((RKind::Month(25), 3)), wed),
+                ("review the last day of the month", "review", Some((RKind::Month(-1), 1)), Some(da(2026, 11, 30))),
+                ("review on the last day of every month", "review", Some((RKind::Month(-1), 1)), Some(da(2026, 11, 30))),
+                ("meeting every first monday of the month", "meeting", Some((RKind::MonthNth(1, 0), 1)), Some(da(2026, 12, 7))),
+                ("meeting every first monday", "meeting", Some((RKind::MonthNth(1, 0), 1)), Some(da(2026, 12, 7))),
+                ("meeting the last friday of every month", "meeting", Some((RKind::MonthNth(-1, 4), 1)), Some(da(2026, 11, 27))),
+                ("birthday every year", "birthday", Some((RKind::Year(11, 25), 1)), wed),
+                ("renew yearly", "renew", Some((RKind::Year(11, 25), 1)), wed),
+                ("renew every 2 years", "renew", Some((RKind::Year(11, 25), 2)), wed),
+                ("weekly review", "review", Some((RKind::Week(0b100), 1)), wed),
+            ],
+        );
+        let r = parse_in("standup every weekday 9am", now(), true);
+        assert_eq!((r.title.as_str(), r.due, r.remind), ("standup", Some(da(2026, 11, 26)), Some(dt(2026, 11, 26, 9, 0))));
+        let r = parse_in("class every monday until Dec 21", now(), true);
+        assert_eq!(r.repeat.and_then(|x| x.until), Some(da(2026, 12, 21)));
+        let r = parse_in("class every monday until 12/21/2027", now(), true);
+        assert_eq!(r.repeat.and_then(|x| x.until), Some(da(2027, 12, 21)));
+        // phrases ordinaires
+        for s in ["every thing is fine", "meet the last person", "stay until noon", "on the 15th", "weekly"] {
+            let r = parse_in(s, now(), true);
+            assert!(r.repeat.is_none() || s == "weekly", "{s}");
+        }
+        assert_eq!(parse_in("stay until noon", now(), true).title, "stay until");
+        // l'anglais n'est lu qu'en interface anglaise
+        assert!(parse_in("gym every day", now(), false).repeat.is_none());
+        // et le français reste compris en interface anglaise
+        assert!(parse_in("sport tous les lundis", now(), true).repeat.is_some());
     }
 
     #[test]

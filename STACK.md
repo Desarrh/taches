@@ -26,6 +26,7 @@ Refaire Microsoft To Do en Rust, plus rapide, local, avec des QoL. Dépôt publi
 | `src/main.rs` | boucle winit, rendu CPU, instance unique, zone de notification, réveils programmés (`about_to_wait` → `App::tick`) |
 | `src/app.rs` | interface : barre latérale, liste, détail, suggestions, réglages, palette, clavier ; pomodoro ; enregistrement différé |
 | `src/model.rs` | données et règles sans interface : listes, tâches, compteurs, remise à zéro, Ma journée, suggestions, rappels, ordre |
+| `src/recur.rs` | tâches récurrentes : la règle (`Recur`, `Kind`), l'occurrence suivante (`next_after`, `first_from`), le texte (`describe`) ; dates seules, sans interface |
 | `src/nlp.rs` | saisie naturelle en français, et en anglais quand l'interface est en anglais (`parse`, `parse_when`, `describe`), sans regex |
 | `lang/en.txt` | table anglaise (clé = texte français) |
 | `src/sound.rs` | sons synthétisés (ding, palier montant, final, pomodoro) ; `MUTE` en mode test |
@@ -59,7 +60,7 @@ Fond uni par défaut (comme la maquette) ; une image se choisit dans Réglages �
 
 ## 6. Fonctionnalités
 
-Testé par `cargo test --release` (46 tests : saisie naturelle, sons, règles du modèle, pomodoro, annulation, rendu complet sans fenêtre de 300 tâches dans toutes les vues). Vérifié par capture invisible : Ma journée, détail avec étapes une à une et aperçu de saisie, suggestions, Planifié.
+Testé par `cargo test --release` (59 tests : saisie naturelle FR/EN, récurrences (tableau de dates et de phrases), sons, règles du modèle, pomodoro, annulation, rendu complet sans fenêtre de 300 tâches dans toutes les vues). Vérifié par capture invisible : Ma journée, détail avec étapes une à une et aperçu de saisie, suggestions, Planifié.
 
 Mesures (i9-9900K, release) :
 - exe 6,6 Mo ;
@@ -76,6 +77,14 @@ Mesures (i9-9900K, release) :
 
 **Anglais (v0.3.0)** : toute l'interface, le menu de l'icône et les notifications. Langue suivie de Windows, réglable (réglages ou Ctrl+K). La liste par défaut s'affiche « Tasks » sans être renommée dans les données. En anglais, la saisie comprend aussi `tomorrow`, `next week`, `Dec 3`, `6pm`, `8 times`… et lit les dates chiffrées mois/jour.
 
+**Tâches récurrentes (v0.9.0)** : `Task.repeat` (règle) et `Task.spawned` (l'occurrence suivante). Règles : tous les N jours, jours de la semaine toutes les N semaines (jours ouvrés = lundi à vendredi), le N du mois (31 = dernier jour des mois courts, -1 = dernier jour), n-ième jour de semaine du mois (« premier lundi », « dernier vendredi »), chaque année (29 février → 28 les années ordinaires), fin facultative `until`. Une règle est fixée sur la date de la première occurrence (« chaque semaine » = « chaque mercredi ») pour ne pas dériver.
+- Cocher une occurrence crée la suivante : première date de la règle après l'échéance **et** après aujourd'hui, donc une seule tâche en retard après des vacances. Étapes décochées, compteur et temps à zéro, rappel à la même heure. Décocher (annuler, Ctrl+Z) retire la suivante si elle est encore ouverte ; sinon l'ancienne sort de la série. Les occurrences terminées d'une série sont effacées après 30 jours.
+- L'occurrence du jour entre dans Ma journée une fois par jour (`repeat_day`) : la retirer à la main tient.
+- Les compteurs (`target`, `reset`) restent indépendants ; une tâche à compteur récurrente crée la suivante quand le compteur est plein.
+- Saisie : `nlp.rs` (`step_repeat`, `until_at`), en français toujours et en anglais quand l'interface est en anglais. Réglage à la souris : ligne « Répéter » du panneau (saisie, préréglages, réglage fin).
+- Données : `version` 2. Un fichier de version 1 est copié tel quel en `taches.json.v1.bak` avant la première réécriture (fenêtre ou ligne de commande) ; les champs ajoutés ont des valeurs par défaut, rien n'est perdu.
+- `--comprendre` et `--lister` : clé ajoutée `"repetition"` (texte lisible dans la langue de l'appli, ou `null`) ; le reste du contrat v1 est inchangé.
+
 ## 7. Intégrations
 
 - **Commandes sans fenêtre** (`src/cli.rs`, marqueur `TachesCli` = `ajouter comprendre lister cocher`), pour le Lanceur ; aucune n'ouvre ni ne ramène de fenêtre :
@@ -90,12 +99,13 @@ Mesures (i9-9900K, release) :
 
 - Non vérifié à la main (pas d'entrées simulées en test) : glisser-déposer, sons réels, notification Windows, menu de l'icône, démarrage avec Windows.
 - Heures locales naïves : un changement d'heure peut décaler un rappel d'une heure.
-- Pas de tâches récurrentes (« chaque lundi ») hors compteurs ; tri manuel, ou par date dans Planifié.
+- Tri manuel, ou par date dans Planifié.
 - Suppression d'une liste définitive (avec confirmation) ; seule la dernière tâche supprimée est annulable.
+
+- Récurrence : une occurrence modifiée puis annulée avec Ctrl+Z (retour en arrière de la coche) perd les modifs faites à la suivante ; pas de « répéter à partir de la date de fin » (la règle suit l'échéance, pas le jour où l'on coche) ; heures locales sans fuseau, un changement d'heure ne déplace aucune date.
 
 ## 9. Pistes QoL (à valider)
 
-1. Tâches récurrentes (`chaque lundi`, `tous les 3 jours`) dans la saisie naturelle.
 2. Statistiques d'habitudes (séries, calendrier) pour les compteurs, et pour Bilan.
 3. Raccourci global pour ajouter une tâche de n'importe où.
 4. Mise à jour automatique `socle::update` (les releases ont déjà le zip et son empreinte).

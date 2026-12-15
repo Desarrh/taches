@@ -1,12 +1,18 @@
 //! Données et règles : listes, tâches, compteurs, Ma journée, suggestions. Sans interface.
 
+use crate::recur::Recur;
 use crate::sound::Sound;
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 use socle::tr;
+use std::path::Path;
 
 /// Liste par défaut « Tâches » : jamais supprimée.
 pub const DEFAULT_LIST: u64 = 1;
+/// Version du fichier de données : 2 = tâches récurrentes.
+pub const DATA_VERSION: u32 = 2;
+/// Une occurrence terminée d'une série est effacée au bout de ce nombre de jours.
+const HISTORY_DAYS: i64 = 30;
 /// Une tâche terminée reste à sa place (et annulable) pendant ce délai.
 pub const UNDO_SECS: i64 = 5;
 
@@ -55,6 +61,12 @@ pub struct Task {
     pub spent: u64,
     /// ordre manuel dans la liste (plus grand = plus haut)
     pub order: i64,
+    /// tâche récurrente : terminer cette occurrence crée la suivante
+    pub repeat: Option<Recur>,
+    /// occurrence suivante créée à la fin de celle-ci (pour la retirer si on annule)
+    pub spawned: Option<u64>,
+    /// dernier jour où l'occurrence est entrée d'elle-même dans Ma journée
+    pub repeat_day: Option<NaiveDate>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -136,7 +148,7 @@ pub struct Data {
 
 impl Default for Data {
     fn default() -> Self {
-        Data { version: 1, next_id: 2, lists: vec![List { id: DEFAULT_LIST, name: "Tâches".into(), icon: "maison".into() }], tasks: Vec::new(), settings: Settings::default(), suggested_on: None, free_spent: 0 }
+        Data { version: DATA_VERSION, next_id: 2, lists: vec![List { id: DEFAULT_LIST, name: "Tâches".into(), icon: "maison".into() }], tasks: Vec::new(), settings: Settings::default(), suggested_on: None, free_spent: 0 }
     }
 }
 
@@ -155,6 +167,20 @@ impl Why {
             Why::Aujourdhui => tr!("À échéance aujourd'hui"),
             Why::Recente => tr!("Ajoutées récemment"),
             Why::Oubliee => tr!("Oubliées depuis longtemps"),
+        }
+    }
+}
+
+/// Fichier d'avant les récurrences (version 1) : copie intacte à côté, avant la première
+/// réécriture. Ne fait rien si le fichier est déjà en version 2, illisible ou déjà sauvegardé.
+pub fn backup_old(path: &Path) {
+    let Ok(bytes) = std::fs::read(path) else { return };
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return };
+    if v.get("version").and_then(|x| x.as_u64()).unwrap_or(1) < DATA_VERSION as u64 {
+        let mut bak = path.as_os_str().to_owned();
+        bak.push(".v1.bak");
+        if !Path::new(&bak).exists() {
+            let _ = std::fs::write(&bak, &bytes);
         }
     }
 }
@@ -259,6 +285,10 @@ impl Data {
         if let Some(k) = p.target {
             t.target = k;
         }
+        t.repeat = p.repeat;
+        if t.repeat.is_some() && t.due == Some(now.date()) {
+            (t.my_day, t.repeat_day) = (t.due, t.due);
+        }
         Some(id)
     }
 
@@ -266,24 +296,27 @@ impl Data {
     pub fn toggle(&mut self, id: u64, now: NaiveDateTime) -> Option<Sound> {
         let t = self.get_mut(id)?;
         t.touched = now;
-        if t.is_done() {
+        let sound = if t.is_done() {
             t.done_at = None;
             if t.target > 0 && t.count >= t.target {
                 t.count = t.target - 1;
             }
-            return None;
-        }
-        if t.target > 0 {
+            None
+        } else if t.target > 0 {
             t.count += 1;
             if t.count >= t.target {
                 t.count = t.target;
                 t.done_at = Some(now);
-                return Some(Sound::Final);
+                Some(Sound::Final)
+            } else {
+                Some(Sound::Step(t.count, t.target))
             }
-            return Some(Sound::Step(t.count, t.target));
-        }
-        t.done_at = Some(now);
-        Some(Sound::Done)
+        } else {
+            t.done_at = Some(now);
+            Some(Sound::Done)
+        };
+        self.sync_series(id, now);
+        sound
     }
 
     /// Recule d'un cran un compteur (annuler un appui en trop).
@@ -293,6 +326,7 @@ impl Data {
                 t.count -= 1;
                 t.done_at = None;
                 t.touched = now;
+                self.sync_series(id, now);
             }
         }
     }
@@ -308,15 +342,76 @@ impl Data {
         if !done {
             if t.sequential {
                 t.done_at = None;
+                self.sync_series(id, now);
             }
             return None;
         }
         let k = t.steps_done() as u32;
         if k == n && t.sequential {
             t.done_at = Some(now);
+            self.sync_series(id, now);
             return Some(Sound::Final);
         }
         Some(Sound::Step(k, n))
+    }
+
+    /// Règle une tâche récurrente (ou la retire). Sans échéance, la première occurrence en devient
+    /// une ; la règle est fixée sur cette date (« chaque semaine » = « chaque mercredi »).
+    pub fn set_repeat(&mut self, id: u64, rule: Option<Recur>, today: NaiveDate) {
+        let Some(t) = self.get_mut(id) else { return };
+        let Some(r) = rule else {
+            t.repeat = None;
+            return;
+        };
+        let due = t.due.or_else(|| r.first_from(today)).unwrap_or(today);
+        t.due = Some(due);
+        t.repeat = Some(r.pinned(due));
+        if due == today {
+            (t.my_day, t.repeat_day) = (Some(today), Some(today));
+        }
+    }
+
+    /// Tâche récurrente terminée : l'occurrence suivante est créée ; rouverte : elle est retirée.
+    fn sync_series(&mut self, id: u64, now: NaiveDateTime) {
+        let Some(t) = self.get(id) else { return };
+        if t.is_done() {
+            self.spawn_next(id, now);
+        } else if let Some(next) = t.spawned {
+            // la suivante est retirée si personne n'y a touché ; sinon cette tâche sort de la série
+            let open = self.get(next).is_some_and(|n| !n.is_done());
+            if open {
+                self.tasks.retain(|x| x.id != next);
+            }
+            if let Some(t) = self.get_mut(id) {
+                t.spawned = None;
+                if !open {
+                    t.repeat = None;
+                }
+            }
+        }
+    }
+
+    /// Crée l'occurrence qui suit `id` : après son échéance et après aujourd'hui, donc une seule
+    /// tâche en retard même après des vacances. Étapes décochées, compteur et temps à zéro.
+    fn spawn_next(&mut self, id: u64, now: NaiveDateTime) {
+        let today = now.date();
+        let Some(t) = self.get(id).filter(|t| t.spawned.is_none()) else { return };
+        let Some(rule) = t.repeat.clone() else { return };
+        let anchor = t.due.unwrap_or(today);
+        let Some(next) = rule.next_after(anchor, anchor.max(today)) else { return };
+        let mut n = t.clone();
+        let new_id = self.fresh_id();
+        n.id = new_id;
+        n.done_at = None;
+        n.due = Some(next);
+        n.remind = n.remind.map(|r| next.and_time(r.time()));
+        (n.reminded, n.my_day, n.repeat_day, n.spawned, n.period) = (false, None, None, None, None);
+        n.steps.iter_mut().for_each(|s| s.done = false);
+        (n.count, n.spent, n.created, n.touched) = (0, 0, now, now);
+        self.tasks.push(n);
+        if let Some(t) = self.get_mut(id) {
+            t.spawned = Some(new_id);
+        }
     }
 
     /// Changement de jour ou de semaine : les compteurs à remise à zéro repartent.
@@ -335,6 +430,14 @@ impl Data {
                 t.period = Some(start);
             }
         }
+        // tâches récurrentes : l'occurrence du jour entre d'elle-même dans Ma journée (une fois)
+        for t in self.tasks.iter_mut().filter(|t| t.repeat.is_some() && !t.is_done() && t.due == Some(today)) {
+            if t.repeat_day != Some(today) {
+                (t.my_day, t.repeat_day) = (Some(today), Some(today));
+            }
+        }
+        // occurrences terminées depuis longtemps : plus d'historique à garder
+        self.tasks.retain(|t| t.spawned.is_none() || t.done_at.is_none_or(|d| (today - d.date()).num_days() <= HISTORY_DAYS));
     }
 
     /// Rappels arrivés à échéance et pas encore notifiés (marqués notifiés).
@@ -508,6 +611,124 @@ mod tests {
         // Ma journée se vide le lendemain
         assert!(d.get(mine).unwrap().in_my_day(now.date()));
         assert!(!d.get(mine).unwrap().in_my_day(at(26, 8).date()));
+    }
+
+    #[test]
+    fn serie_terminer_et_annuler() {
+        use crate::recur::{Kind, Recur};
+        let mut d = Data::default();
+        let id = d.add_task(DEFAULT_LIST, "arroser", at(25, 8));
+        {
+            let t = d.get_mut(id).unwrap();
+            t.repeat = Some(Recur::new(Kind::Week(0b1), 1)); // tous les lundis
+            t.due = Some(at(23, 0).date()); // lundi 23
+            t.remind = Some(at(23, 9));
+            t.important = true;
+            t.steps = vec![Step { title: "a".into(), done: false }, Step { title: "b".into(), done: false }];
+            t.steps[0].done = true;
+            t.spent = 600;
+        }
+        // finie le mercredi 25, en retard : la suivante est le lundi 30, une seule
+        assert_eq!(d.toggle(id, at(25, 10)), Some(Sound::Done));
+        assert_eq!(d.tasks.len(), 2);
+        let next = d.get(d.get(id).unwrap().spawned.unwrap()).unwrap().clone();
+        assert_eq!(next.due, Some(at(30, 0).date()));
+        assert_eq!(next.remind, Some(at(30, 9)), "même heure de rappel");
+        assert!(next.important && !next.is_done() && !next.reminded);
+        assert!(next.steps.iter().all(|s| !s.done), "étapes décochées");
+        assert_eq!((next.spent, next.count), (0, 0));
+        assert!(next.repeat.is_some() && next.spawned.is_none());
+        // annuler : la suivante disparaît, l'état d'avant revient
+        assert_eq!(d.toggle(id, at(25, 11)), None);
+        assert_eq!(d.tasks.len(), 1);
+        let t = d.get(id).unwrap();
+        assert!(!t.is_done() && t.spawned.is_none() && t.repeat.is_some() && t.due == Some(at(23, 0).date()));
+        // recocher recrée la suivante, un seul fois même si on coche deux fois de suite
+        d.toggle(id, at(25, 12));
+        d.toggle(id, at(25, 12));
+        d.toggle(id, at(25, 12));
+        assert_eq!(d.tasks.len(), 2);
+        // la suivante est déjà terminée : décocher l'ancienne sort celle-ci de la série
+        let n = d.get(id).unwrap().spawned.unwrap();
+        d.toggle(n, at(30, 10));
+        assert_eq!(d.tasks.len(), 3);
+        d.toggle(id, at(30, 11));
+        assert_eq!(d.tasks.len(), 3);
+        assert!(d.get(id).unwrap().repeat.is_none());
+        // fin de série : plus de suivante après la date limite
+        let f = d.add_task(DEFAULT_LIST, "cours", at(25, 8));
+        let mut r = Recur::new(Kind::Day, 1);
+        r.until = Some(at(26, 0).date());
+        let t = d.get_mut(f).unwrap();
+        (t.repeat, t.due) = (Some(r), Some(at(26, 0).date()));
+        let avant = d.tasks.len();
+        d.toggle(f, at(26, 10));
+        assert_eq!(d.tasks.len(), avant);
+    }
+
+    #[test]
+    fn regler_une_serie() {
+        use crate::recur::{Kind, Recur};
+        let mut d = Data::default();
+        let today = at(25, 8).date(); // mercredi
+        let id = d.add_task(DEFAULT_LIST, "x", at(25, 8));
+        d.set_repeat(id, Some(Recur::new(Kind::Week(0), 1)), today);
+        let t = d.get(id).unwrap();
+        assert_eq!((t.due, t.repeat.as_ref().map(|r| r.kind)), (Some(today), Some(Kind::Week(0b100))));
+        assert!(t.in_my_day(today), "l'occurrence du jour est dans Ma journée");
+        d.set_repeat(id, None, today);
+        assert!(d.get(id).unwrap().repeat.is_none());
+        // avec une échéance : la règle part d'elle
+        d.get_mut(id).unwrap().due = Some(NaiveDate::from_ymd_opt(2026, 12, 20).unwrap()); // dimanche
+        d.set_repeat(id, Some(Recur::new(Kind::Month(0), 1)), today);
+        assert_eq!(d.get(id).unwrap().repeat.as_ref().map(|r| r.kind), Some(Kind::Month(20)));
+    }
+
+    #[test]
+    fn serie_compteur_et_ma_journee() {
+        use crate::recur::{Kind, Recur};
+        let mut d = Data::default();
+        let id = d.add_task(DEFAULT_LIST, "pompes", at(25, 8));
+        let t = d.get_mut(id).unwrap();
+        (t.target, t.repeat, t.due) = (2, Some(Recur::new(Kind::Day, 1)), Some(at(25, 0).date()));
+        d.roll(at(25, 8).date());
+        assert!(d.get(id).unwrap().in_my_day(at(25, 8).date()), "l'occurrence du jour entre dans Ma journée");
+        d.toggle(id, at(25, 9));
+        assert_eq!(d.tasks.len(), 1, "pas de suivante avant la fin du compteur");
+        d.toggle(id, at(25, 9));
+        assert_eq!(d.tasks.len(), 2);
+        let next = d.get(id).unwrap().spawned.unwrap();
+        assert_eq!(d.get(next).unwrap().count, 0);
+        d.roll(at(26, 7).date());
+        assert!(d.get(next).unwrap().in_my_day(at(26, 7).date()));
+        // sortie de Ma journée à la main : elle n'y revient pas le même jour
+        d.get_mut(next).unwrap().my_day = None;
+        d.roll(at(26, 7).date());
+        assert!(!d.get(next).unwrap().in_my_day(at(26, 7).date()));
+        // historique : l'occurrence terminée disparaît après 30 jours
+        d.roll(NaiveDate::from_ymd_opt(2027, 1, 5).unwrap());
+        assert!(d.get(id).is_none() && d.get(next).is_some());
+    }
+
+    #[test]
+    fn anciens_fichiers_sans_perte() {
+        let dir = std::env::temp_dir().join(format!("tasks-v1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("taches.json");
+        let v1 = r#"{"version":1,"next_id":5,"lists":[{"id":1,"name":"Tâches","icon":"maison"}],"tasks":[{"id":3,"list":1,"title":"pain","target":4,"count":2,"reset":"Jour","important":true,"due":"2026-11-30"}],"free_spent":42}"#;
+        std::fs::write(&p, v1).unwrap();
+        backup_old(&p);
+        let bak = dir.join("taches.json.v1.bak");
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), v1, "copie intacte");
+        let d: Data = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+        let t = d.get(3).unwrap();
+        assert_eq!((t.title.as_str(), t.target, t.count, t.reset, t.important), ("pain", 4, 2, Reset::Jour, true));
+        assert!(t.repeat.is_none() && d.free_spent == 42 && d.next_id == 5);
+        // réécrit en version 2 puis plus de copie : la sauvegarde d'origine reste
+        std::fs::write(&p, serde_json::to_vec(&Data::default()).unwrap()).unwrap();
+        backup_old(&p);
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), v1);
     }
 
     #[test]

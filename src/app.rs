@@ -183,6 +183,10 @@ pub struct App {
     /// champ échéance / rappel modifié à la main : sinon, en sortir ne change rien
     due_edited: bool,
     remind_edited: bool,
+    /// champ « répéter » et « jusqu'au » du panneau de détail
+    repeat_text: String,
+    repeat_edited: bool,
+    until_text: String,
     all_steps: bool,
     focus_title: bool,
     focus_due: bool,
@@ -197,7 +201,9 @@ impl App {
         let polices = polices();
         ctx.set_fonts(polices.clone());
         socle::icons::set_bold_available(true);
+        backup_old(&path); // fichier d'avant les récurrences : copie intacte avant la première écriture
         let mut data: Data = socle::settings::load_from(&path);
+        data.version = data.version.max(DATA_VERSION);
         if data.list(DEFAULT_LIST).is_none() {
             data.lists.insert(0, List { id: DEFAULT_LIST, name: "Tâches".into(), icon: "maison".into() });
         }
@@ -272,6 +278,9 @@ impl App {
             remind_text: String::new(),
             due_edited: false,
             remind_edited: false,
+            repeat_text: String::new(),
+            repeat_edited: false,
+            until_text: String::new(),
             all_steps: false,
             focus_title: false,
             focus_due: false,
@@ -1558,6 +1567,29 @@ mod tests {
         (a.shown, a.sel) = (vec![y, x], Some(x));
         a.nudge(true);
         assert_eq!(a.data.get(x).unwrap().list, list);
+    }
+
+    #[test]
+    fn saisie_et_menu_repeter_sans_fenetre() {
+        let mut a = app("repeter");
+        let id = a.add_parsed("réunion tous les lundis et jeudis jusqu'au 31/12/2027", View::MyDay).unwrap();
+        assert_eq!(a.data.get(id).unwrap().repeat.as_ref().map(|r| r.describe(a.today)), Some("chaque lundi et jeudi, jusqu'au 31 décembre 2027".to_string()));
+        (a.sel, a.new_text) = (Some(id), "standup tous les jours ouvrés à 9h".into());
+        let ctx = egui::Context::default();
+        let ix = a.data.tasks.iter().position(|t| t.id == id).unwrap();
+        let mut ouvrir = |a: &mut App| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0))), ..Default::default() };
+            let _ = ctx.run_ui(input, |ui| {
+                a.frame(ui);
+                egui::CentralPanel::default().show(ui, |ui| a.repeat_menu(ui, ix, a.today, now()));
+            });
+        };
+        ouvrir(&mut a);
+        for rule in ["tous les mois", "le dernier jour du mois", "le premier lundi du mois", "chaque année"] {
+            let r = nlp::parse(rule, now()).repeat;
+            a.data.set_repeat(id, r, a.today);
+            ouvrir(&mut a);
+        }
     }
 
     #[test]

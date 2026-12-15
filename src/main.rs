@@ -6,6 +6,7 @@ mod capture;
 mod cli;
 mod model;
 mod nlp;
+mod recur;
 mod sound;
 mod tray;
 mod widget;

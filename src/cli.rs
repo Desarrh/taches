@@ -4,7 +4,7 @@
 //! - `--ajouter "<texte>"`, `--cocher <id>` : transmis à l'instance qui tourne, sinon écrits
 //!   directement dans le fichier. Aucune fenêtre n'est ouverte ni ramenée.
 
-use crate::model::{DEFAULT_LIST, Data, Task};
+use crate::model::{DATA_VERSION, DEFAULT_LIST, Data, Task, backup_old};
 use crate::{app, nlp, sound};
 use chrono::{NaiveDate, NaiveDateTime};
 use serde_json::{Value, json};
@@ -25,7 +25,8 @@ fn when(due: Option<NaiveDate>, remind: Option<NaiveDateTime>) -> Value {
 
 pub fn comprendre(text: &str, now: NaiveDateTime) -> String {
     let p = nlp::parse(text, now);
-    json!({"v": 1, "titre": p.title, "liste": p.list, "echeance": when(p.due, p.remind), "important": p.important, "compteur": p.target}).to_string()
+    let repetition = p.repeat.as_ref().map(|r| r.describe(p.due.unwrap_or(now.date())));
+    json!({"v": 1, "titre": p.title, "liste": p.list, "echeance": when(p.due, p.remind), "important": p.important, "compteur": p.target, "repetition": repetition}).to_string()
 }
 
 /// Lecture sans effet de bord (pas de copie `.bad`).
@@ -56,6 +57,7 @@ pub fn lister(d: &Data, which: &str, query: Option<&str>, max: usize, today: Nai
                 "echeance": when(t.due, t.remind),
                 "important": t.important,
                 "compteur": (t.target > 0).then(|| format!("{}/{}", t.count, t.target)),
+                "repetition": t.repeat.as_ref().map(|r| r.describe(t.due.unwrap_or(today))),
             })
         })
         .collect();
@@ -74,8 +76,12 @@ fn load_for_write(path: &Path) -> Result<Data, String> {
 /// Ajout ou coche directs dans le fichier (aucune instance ne tourne). Code de sortie.
 fn direct(args: &[String], path: &Path) -> i32 {
     let now = app::now();
+    backup_old(path);
     let mut d = match load_for_write(path) {
-        Ok(d) => d,
+        Ok(mut d) => {
+            d.version = d.version.max(DATA_VERSION);
+            d
+        }
         Err(e) => {
             eprintln!("{e}");
             return 2;
@@ -163,6 +169,9 @@ mod tests {
         assert_eq!(v["echeance"], "2026-11-26 18:00");
         assert_eq!(v["important"], true);
         assert_eq!(v["compteur"], Value::Null);
+        assert_eq!(v["repetition"], Value::Null);
+        let v: Value = serde_json::from_str(&comprendre("pain tous les lundis", at(10))).unwrap();
+        assert_eq!((v["titre"].clone(), v["repetition"].clone(), v["echeance"].clone()), (json!("pain"), json!("chaque lundi"), json!("2026-11-30")));
         let v: Value = serde_json::from_str(&comprendre("pompes x8", at(10))).unwrap();
         assert_eq!((v["echeance"].clone(), v["compteur"].clone(), v["liste"].clone()), (Value::Null, json!(8), Value::Null));
         let v: Value = serde_json::from_str(&comprendre("rapport lundi", at(10))).unwrap();

@@ -590,6 +590,9 @@ impl App {
             if let Some(r) = parsed.remind {
                 bits.push(tr!("Rappel {d}", d = nlp::describe(r.date(), Some(r.time()), self.today)));
             }
+            if let Some(r) = &parsed.repeat {
+                bits.push(tr!("Répéter : {d}", d = r.describe(parsed.due.unwrap_or(self.today))));
+            }
             if let Some(l) = &parsed.list {
                 let exists = self.data.find_list(l).is_some();
                 bits.push(if exists { tr!("Liste : {l}", l = l) } else { tr!("Liste : {l} (nouvelle)", l = l) });
@@ -664,6 +667,9 @@ impl App {
 
     /// Ce qui suit le titre : « étape 2/4 », « chaque jour », « 3/5 étapes », « note ».
     fn suite(&self, t: &Task) -> String {
+        if let (Some(r), 0) = (&t.repeat, t.target) {
+            return r.describe(t.due.unwrap_or(self.today));
+        }
         if t.target > 0 {
             return match t.reset {
                 Reset::Jamais => format!("{}/{}", t.count, t.target),
@@ -954,7 +960,10 @@ impl App {
             self.remind_text = t.remind.map(|r| nlp::describe(r.date(), Some(r.time()), today)).unwrap_or_default();
             self.step_text.clear();
             self.all_steps = false;
-            (self.due_edited, self.remind_edited) = (false, false);
+            (self.due_edited, self.remind_edited, self.repeat_edited) = (false, false, false);
+            let anchor = t.due.unwrap_or(today);
+            self.repeat_text = t.repeat.as_ref().map(|r| r.describe(anchor)).unwrap_or_default();
+            self.until_text = t.repeat.as_ref().and_then(|r| r.until).map(|d| nlp::describe(d, None, today)).unwrap_or_default();
         }
         let Some(ix) = self.data.tasks.iter().position(|t| t.id == id) else { return };
         let d = ui.max_rect();
@@ -1271,6 +1280,40 @@ impl App {
             }
         });
 
+        // répéter : saisie naturelle, préréglages et réglage fin dans le menu
+        let r = ligne(ui, tr!("Répéter"));
+        let cy = r.top() + 22.0;
+        let te = Rect::from_min_max(pos2(vx, cy - 9.0), pos2(dx1 - 26.0, cy + 9.0));
+        let resp = ui.place(te, egui::TextEdit::singleline(&mut self.repeat_text).id(Id::unique("d-repeter")).font(f(13.0)).frame(Frame::NONE).margin(Margin::ZERO).hint_text(RichText::new(tr!("jamais")).color(p.muted)));
+        self.repeat_edited |= resp.changed();
+        let typed = || nlp::parse(&self.repeat_text, n);
+        if resp.has_focus() && !self.repeat_text.trim().is_empty() {
+            let msg = match typed().repeat {
+                Some(r) => format!("→ {}", r.describe(typed().due.unwrap_or(today))),
+                None => tr!("pas compris").into(),
+            };
+            texte(ui, pos2(vx, cy + 15.0), Align2::LEFT_CENTER, &msg, f(11.0), p.accent);
+        }
+        // sans frappe, on ne relit pas le texte affiché
+        if resp.lost_focus() && std::mem::take(&mut self.repeat_edited) {
+            if self.repeat_text.trim().is_empty() {
+                self.data.set_repeat(id, None, today);
+            } else if let Some(r) = typed().repeat {
+                self.data.set_repeat(id, Some(r), today);
+            }
+            let t = &self.data.tasks[ix];
+            self.repeat_text = t.repeat.as_ref().map(|r| r.describe(t.due.unwrap_or(today))).unwrap_or_default();
+            self.due_text = t.due.map(|d| nlp::describe(d, None, today)).unwrap_or_default();
+            changed = true;
+        }
+        let mr = Rect::from_center_size(pos2(dx1 - 8.0, cy), vec2(22.0, 22.0));
+        let m = bouton(ui, mr, Id::unique("d-repeter-menu"), Icon::ChevronDown, p.muted, &p, tr!("Répéter"));
+        egui::Popup::menu(&m).show(|ui| {
+            if self.repeat_menu(ui, ix, today, n) {
+                changed = true;
+            }
+        });
+
         // Ma journée
         let r = ligne(ui, tr!("Ma journée"));
         let cy = r.top() + 22.0;
@@ -1373,6 +1416,149 @@ impl App {
             acts.push(Act::Pomo(id));
         }
         changed
+    }
+
+    /// Menu « répéter » : préréglages, puis réglage fin de la règle en cours.
+    pub(super) fn repeat_menu(&mut self, ui: &mut Ui, ix: usize, today: NaiveDate, n: NaiveDateTime) -> bool {
+        use crate::recur::{Kind as K, OUVRES, Recur};
+        use chrono::Datelike;
+        let id = self.data.tasks[ix].id;
+        let anchor = self.data.tasks[ix].due.unwrap_or(today);
+        let mut changed = false;
+        let presets: [(&str, Option<Recur>); 7] = [
+            (tr!("Pas de répétition"), None),
+            (tr!("Chaque jour"), Some(Recur::new(K::Day, 1))),
+            (tr!("Jours ouvrés"), Some(Recur::new(K::Week(OUVRES), 1))),
+            (tr!("Chaque semaine"), Some(Recur::new(K::Week(0), 1))),
+            (tr!("Chaque mois"), Some(Recur::new(K::Month(0), 1))),
+            (tr!("Dernier jour du mois"), Some(Recur::new(K::Month(-1), 1))),
+            (tr!("Chaque année"), Some(Recur::new(K::Year(0, 0), 1))),
+        ];
+        for (label, rule) in presets {
+            if ui.button(label).clicked() {
+                self.data.set_repeat(id, rule, today);
+                changed = true;
+                ui.close();
+            }
+        }
+        let Some(mut r) = self.data.tasks[ix].repeat.clone() else {
+            if changed {
+                self.sync_repeat_texts(ix, today);
+            }
+            return changed;
+        };
+        ui.separator();
+        let before = r.clone();
+        let unit_of = |k: K| match k {
+            K::Day => 0,
+            K::Week(_) => 1,
+            K::Month(_) | K::MonthNth(..) => 2,
+            K::Year(..) => 3,
+        };
+        let units = [tr!("jours"), tr!("semaines"), tr!("mois"), tr!("ans")];
+        let mut unit = unit_of(r.kind);
+        ui.horizontal(|ui| {
+            ui.label(tr!("Tous les"));
+            ui.add(egui::DragValue::new(&mut r.every).range(1..=99));
+            egui::ComboBox::from_id_salt("rep-unite").selected_text(units[unit]).show_ui(ui, |ui| {
+                for (k, u) in units.iter().enumerate() {
+                    ui.selectable_value(&mut unit, k, *u);
+                }
+            });
+        });
+        if unit != unit_of(r.kind) {
+            r.kind = match unit {
+                0 => K::Day,
+                1 => K::Week(1 << anchor.weekday().num_days_from_monday()),
+                2 => K::Month(anchor.day() as i8),
+                _ => K::Year(anchor.month() as u8, anchor.day() as u8),
+            };
+        }
+        let jours = [tr!("lun."), tr!("mar."), tr!("mer."), tr!("jeu."), tr!("ven."), tr!("sam."), tr!("dim.")];
+        match r.kind {
+            K::Week(mut mask) => {
+                ui.horizontal(|ui| {
+                    for (b, name) in jours.iter().enumerate() {
+                        if ui.selectable_label(mask & (1 << b) != 0, *name).clicked() && (mask ^ (1 << b)) != 0 {
+                            mask ^= 1 << b;
+                        }
+                    }
+                });
+                r.kind = K::Week(mask);
+            }
+            K::Month(_) | K::MonthNth(..) => {
+                let modes = [tr!("Jour du mois"), tr!("Dernier jour du mois"), tr!("Jour de la semaine")];
+                let mut mode = match r.kind {
+                    K::Month(-1) => 1,
+                    K::Month(_) => 0,
+                    _ => 2,
+                };
+                let was = mode;
+                egui::ComboBox::from_id_salt("rep-mois").selected_text(modes[mode]).show_ui(ui, |ui| {
+                    for (k, m) in modes.iter().enumerate() {
+                        ui.selectable_value(&mut mode, k, *m);
+                    }
+                });
+                if mode != was {
+                    r.kind = match mode {
+                        0 => K::Month(anchor.day() as i8),
+                        1 => K::Month(-1),
+                        _ => K::MonthNth(1, anchor.weekday().num_days_from_monday() as u8),
+                    };
+                }
+                match &mut r.kind {
+                    K::Month(d) if *d > 0 => {
+                        let mut v = *d as i32;
+                        ui.add(egui::DragValue::new(&mut v).range(1..=31));
+                        *d = v as i8;
+                    }
+                    K::MonthNth(rank, wd) => {
+                        let ranks = [(1i8, tr!("premier")), (2, tr!("deuxième")), (3, tr!("troisième")), (4, tr!("quatrième")), (-1, tr!("dernier"))];
+                        ui.horizontal(|ui| {
+                            let shown = ranks.iter().find(|x| x.0 == *rank).map_or("", |x| x.1);
+                            egui::ComboBox::from_id_salt("rep-rang").selected_text(shown).show_ui(ui, |ui| {
+                                for (v, name) in ranks {
+                                    ui.selectable_value(rank, v, name);
+                                }
+                            });
+                            egui::ComboBox::from_id_salt("rep-jour").selected_text(jours[*wd as usize % 7]).show_ui(ui, |ui| {
+                                for (b, name) in jours.iter().enumerate() {
+                                    ui.selectable_value(wd, b as u8, *name);
+                                }
+                            });
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        ui.horizontal(|ui| {
+            ui.label(tr!("Jusqu'au"));
+            let resp = ui.add(egui::TextEdit::singleline(&mut self.until_text).desired_width(120.0).hint_text(tr!("jamais")));
+            if resp.changed() {
+                if self.until_text.trim().is_empty() {
+                    r.until = None;
+                } else if let Some((d, _)) = nlp::parse_when(&self.until_text, n) {
+                    r.until = Some(d);
+                }
+            }
+        });
+        if r != before {
+            self.data.tasks[ix].repeat = Some(r);
+            changed = true;
+        }
+        if changed {
+            self.sync_repeat_texts(ix, today);
+        }
+        changed
+    }
+
+    /// Réécrit les champs échéance et répéter du détail après un réglage au menu.
+    fn sync_repeat_texts(&mut self, ix: usize, today: NaiveDate) {
+        let t = &self.data.tasks[ix];
+        self.repeat_text = t.repeat.as_ref().map(|r| r.describe(t.due.unwrap_or(today))).unwrap_or_default();
+        self.due_text = t.due.map(|d| nlp::describe(d, None, today)).unwrap_or_default();
     }
 
     // ------------------------------------------------------------------ réglages
