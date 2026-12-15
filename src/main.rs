@@ -233,6 +233,7 @@ impl ApplicationHandler<UserEvent> for Runner {
         let egui = egui_winit::State::new(self.ctx.clone(), egui::ViewportId::ROOT, &*window, Some(window.scale_factor() as f32), None, Some(8192));
         let renderer = EguiSoftwareRender::new(ColorFieldOrder::Bgra);
         let mut a = app::App::new(&self.ctx, data_path());
+        a.hab.set_fenetre(hwnd_of(&window)); // fond « Windows » calé sur le bureau
         let p = self.proxy.clone();
         a.widget_sink = Some(Box::new(move |e| {
             let _ = p.send_event(UserEvent::Widget(e));
@@ -272,6 +273,8 @@ impl ApplicationHandler<UserEvent> for Runner {
                 self.hide();
             }
             WindowEvent::RedrawRequested => self.paint(),
+            // fond « Windows » : il suit la fenêtre sur le bureau
+            WindowEvent::Moved(_) if self.app.as_ref().is_some_and(|a| a.hab.suit_le_bureau()) => gfx.window.request_redraw(),
             _ => {
                 if resp.repaint {
                     gfx.window.request_redraw();

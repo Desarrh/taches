@@ -377,8 +377,9 @@ impl Data {
         if t.is_done() {
             self.spawn_next(id, now);
         } else if let Some(next) = t.spawned {
-            // la suivante est retirée si personne n'y a touché ; sinon cette tâche sort de la série
-            let open = self.get(next).is_some_and(|n| !n.is_done());
+            // la suivante est retirée si personne n'y a touché ; modifiée ou terminée, elle est gardée
+            // et cette tâche sort de la série
+            let open = self.get(next).is_some_and(|n| !n.is_done() && n.touched == n.created);
             if open {
                 self.tasks.retain(|x| x.id != next);
             }
@@ -648,13 +649,24 @@ mod tests {
         d.toggle(id, at(25, 12));
         d.toggle(id, at(25, 12));
         assert_eq!(d.tasks.len(), 2);
-        // la suivante est déjà terminée : décocher l'ancienne sort celle-ci de la série
+        // la suivante a été modifiée : annuler la coche la garde, l'ancienne sort de la série
         let n = d.get(id).unwrap().spawned.unwrap();
+        d.get_mut(n).unwrap().touched = at(26, 9);
+        d.toggle(id, at(26, 10));
+        assert_eq!(d.tasks.len(), 2);
+        let t = d.get(id).unwrap();
+        assert!(d.get(n).is_some() && t.repeat.is_none() && t.spawned.is_none() && !t.is_done());
+        // la suivante déjà terminée : pareil
+        let g = d.add_task(DEFAULT_LIST, "gym", at(25, 8));
+        let t = d.get_mut(g).unwrap();
+        (t.repeat, t.due) = (Some(Recur::new(Kind::Week(0b1), 1)), Some(at(23, 0).date()));
+        d.toggle(g, at(25, 10));
+        let n = d.get(g).unwrap().spawned.unwrap();
         d.toggle(n, at(30, 10));
-        assert_eq!(d.tasks.len(), 3);
-        d.toggle(id, at(30, 11));
-        assert_eq!(d.tasks.len(), 3);
-        assert!(d.get(id).unwrap().repeat.is_none());
+        let avant = d.tasks.len();
+        d.toggle(g, at(30, 11));
+        assert_eq!(d.tasks.len(), avant);
+        assert!(d.get(g).unwrap().repeat.is_none() && d.get(n).unwrap().is_done());
         // fin de série : plus de suivante après la date limite
         let f = d.add_task(DEFAULT_LIST, "cours", at(25, 8));
         let mut r = Recur::new(Kind::Day, 1);

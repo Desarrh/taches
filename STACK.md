@@ -78,7 +78,7 @@ Mesures (i9-9900K, release) :
 **Anglais (v0.3.0)** : toute l'interface, le menu de l'icône et les notifications. Langue suivie de Windows, réglable (réglages ou Ctrl+K). La liste par défaut s'affiche « Tasks » sans être renommée dans les données. En anglais, la saisie comprend aussi `tomorrow`, `next week`, `Dec 3`, `6pm`, `8 times`… et lit les dates chiffrées mois/jour.
 
 **Tâches récurrentes (v0.9.0)** : `Task.repeat` (règle) et `Task.spawned` (l'occurrence suivante). Règles : tous les N jours, jours de la semaine toutes les N semaines (jours ouvrés = lundi à vendredi), le N du mois (31 = dernier jour des mois courts, -1 = dernier jour), n-ième jour de semaine du mois (« premier lundi », « dernier vendredi »), chaque année (29 février → 28 les années ordinaires), fin facultative `until`. Une règle est fixée sur la date de la première occurrence (« chaque semaine » = « chaque mercredi ») pour ne pas dériver.
-- Cocher une occurrence crée la suivante : première date de la règle après l'échéance **et** après aujourd'hui, donc une seule tâche en retard après des vacances. Étapes décochées, compteur et temps à zéro, rappel à la même heure. Décocher (annuler, Ctrl+Z) retire la suivante si elle est encore ouverte ; sinon l'ancienne sort de la série. Les occurrences terminées d'une série sont effacées après 30 jours.
+- Cocher une occurrence crée la suivante : première date de la règle après l'échéance **et** après aujourd'hui, donc une seule tâche en retard après des vacances. Étapes décochées, compteur et temps à zéro, rappel à la même heure. Décocher (annuler, Ctrl+Z) retire la suivante si elle est intacte (ni modifiée ni terminée) ; sinon l'ancienne sort de la série. Les occurrences terminées d'une série sont effacées après 30 jours.
 - L'occurrence du jour entre dans Ma journée une fois par jour (`repeat_day`) : la retirer à la main tient.
 - Les compteurs (`target`, `reset`) restent indépendants ; une tâche à compteur récurrente crée la suivante quand le compteur est plein.
 - Saisie : `nlp.rs` (`step_repeat`, `until_at`), en français toujours et en anglais quand l'interface est en anglais. Réglage à la souris : ligne « Répéter » du panneau (saisie, préréglages, réglage fin).
@@ -102,7 +102,7 @@ Mesures (i9-9900K, release) :
 - Tri manuel, ou par date dans Planifié.
 - Suppression d'une liste définitive (avec confirmation) ; seule la dernière tâche supprimée est annulable.
 
-- Récurrence : une occurrence modifiée puis annulée avec Ctrl+Z (retour en arrière de la coche) perd les modifs faites à la suivante ; pas de « répéter à partir de la date de fin » (la règle suit l'échéance, pas le jour où l'on coche) ; heures locales sans fuseau, un changement d'heure ne déplace aucune date.
+- Récurrence : annuler une coche garde l'occurrence suivante si elle a été modifiée ou terminée (l'ancienne sort alors de la série) ; pas de « répéter à partir de la date de fin » (la règle suit l'échéance, pas le jour où l'on coche) ; heures locales sans fuseau, un changement d'heure ne déplace aucune date.
 
 ## 9. Pistes QoL (à valider)
 
