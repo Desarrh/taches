@@ -108,6 +108,8 @@ Mesures (i9-9900K, release) :
 
 **Thème partagé (v0.10.3, socle v0.7.2)** : `hab.debut` adopte le thème partagé ou importé ; fenêtre cachée, `Runner::maj_en_cache` l'appelle (`App::habillage_cache`) à chaque réveil, après une image à vide qui donne ses polices à egui (ses textures sont gardées pour la première vraie image). Le widget prend palette, accent, police, coins et taille du texte de `hab` (jamais de la dernière image). Le vieux réglage `sombre` n'est plus converti par-dessus un thème reçu (`partage_vu`).
 
+**Publication** : joindre `SHA256SUMS` (écrit par `C:\Dev\outils\sommes.ps1 Tasks.exe Taches.exe <zip>`) à la même commande `gh release create` que l'exe, sa copie `Taches.exe` et le zip ; les noms ne changent pas (les anciennes versions passent par l'API et `digest`). Essai de la vraie mise à jour : `cargo test -- --ignored essai_maj_reelle` avec `HTTPS_PROXY` et `python C:\Dev\outils\github-sans-api.py <port>`.
+
 ## 9. Pistes QoL (à valider)
 
 2. Statistiques d'habitudes (séries, calendrier) pour les compteurs, et pour Bilan.
